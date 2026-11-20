@@ -51,6 +51,8 @@ using StructUtils: @choosetype, @nonstruct, @defaults, @kwarg, @tags,
     fieldtags, fielddefaults, StructUtils
 using JSONSchema: JSONSchema
 
+using JLD2: load_object, save_object
+
 using DashiBase: DashiBase, DashiStyle, json_schema, @constructible, enum_instances, to_config,
     AbstractMethod, @options, lift_simple_method, lower_simple_method, get_metadata,
     Property, TaggedObjectIR, ObjectIR, OneOrManyIR, EitherIR, ArrayIR, StringIR, NumberIR, IntegerIR, ReferenceIR,
@@ -202,6 +204,8 @@ include("pipeline.jl")
 include("group_api/deps.jl")
 include("group_api/dag.jl")
 include("group_api/schema.jl")
+
+include("serialize.jl")
 
 function __init__()
     register_card("split" => CardSpec(SplitCard, "Split"))

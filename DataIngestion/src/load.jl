@@ -29,17 +29,39 @@ $(list_formats()).
 """
 is_supported(file::AbstractString) = haskey(DEFAULT_READERS, to_format(file))
 
-"""
-    acceptable_paths()
-
-List of relative paths corresponding to supported files within `DATA_DIR[]`.
-"""
-function acceptable_paths()
-    base_dir = DATA_DIR[]
-    return Iterators.flatmap(walkdir(base_dir)) do (root, _, files)
-        rel_root = relpath(root, base_dir)
-        return (normpath(rel_root, file) for file in files if is_supported(file))
+function _acceptable_paths!(
+        paths, base_dir::AbstractString, crumbs::AbstractString...;
+        acceptable_dir, acceptable_file, sort::Bool
+    )
+    root::String = joinpath(base_dir, crumbs...)
+    for name in readdir(root)
+        is_dir = isdir(joinpath(root, name))
+        is_dir && acceptable_dir(name) && _acceptable_paths!(
+            paths, base_dir, joinpath(crumbs..., name);
+            acceptable_dir, acceptable_file, sort
+        )
+        !is_dir && acceptable_file(name) && push!(paths, joinpath(crumbs..., name))
     end
+    return paths
+end
+
+"""
+    acceptable_paths(
+        base_dir::AbstractString = DATA_DIR[];
+        acceptable_dir = Returns(true),
+        acceptable_file = DataIngestion.is_supported,
+        sort::Bool = true
+    )
+
+List of relative paths corresponding to supported files within a directory (defaults to `DATA_DIR[]`).
+"""
+function acceptable_paths(
+        base_dir::AbstractString = DATA_DIR[];
+        acceptable_dir = Returns(true),
+        acceptable_file = is_supported,
+        sort::Bool = true
+    )
+    return _acceptable_paths!(String[], base_dir; acceptable_dir, acceptable_file, sort)
 end
 
 """

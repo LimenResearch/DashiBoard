@@ -71,18 +71,6 @@ Generate a file path as relative to `DataIngestion.DATA_DIR[]`.
 """
 data_path(path::AbstractString)::String = abspath(DATA_DIR[], path)
 
-@deprecate(
-    load_files(repository::Repository, d::AbstractDict, args...; kwargs...),
-    load_files(repository::Repository, data_path.(d["files"]), args...; kwargs...),
-    false
-)
-
-@deprecate(
-    load_files(repository::Repository, s::AbstractString, d::AbstractDict, args...; kwargs...),
-    load_files(repository::Repository, abspath.(s, d["files"]), args...; kwargs...),
-    false
-)
-
 """
     load_files(
         repository::Repository,

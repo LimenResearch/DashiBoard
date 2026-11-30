@@ -1,4 +1,3 @@
-spec = JSON.parsefile(joinpath(@__DIR__, "static", "configs", "spec.json"))
 repo = Repository()
 
 mktempdir() do dir
@@ -6,10 +5,10 @@ mktempdir() do dir
         "https://raw.githubusercontent.com/jbrownlee/Datasets/master/pollution.csv",
         joinpath(dir, "pollution.csv")
     )
-    DataIngestion.load_files(repo, dir, spec["data"])
+    DataIngestion.load_files(repo, [abspath(dir, "pollution.csv")])
 end
 
-filters = DataIngestion.Filter.(spec["filters"])
+filters = DataIngestion.Filter.([])
 DataIngestion.select(repo, filters)
 
 @testset "split" begin

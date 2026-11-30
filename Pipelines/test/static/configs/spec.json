@@ -1,7 +1,0 @@
-{
-  "data": {
-    "type": "pollution",
-    "files": ["pollution.csv"]
-  },
-  "filters": []
-}

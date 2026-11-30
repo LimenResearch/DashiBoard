@@ -99,14 +99,13 @@ end
     repo = Repository()
     schema = "schm"
     DBInterface.execute(Returns(nothing), repo, "CREATE SCHEMA schm")
-    spec = JSON.parsefile(joinpath(@__DIR__, "static", "data.json"))
     mktempdir() do data_dir
         Downloads.download(
             "https://raw.githubusercontent.com/jbrownlee/Datasets/master/pollution.csv",
             joinpath(data_dir, "pollution.csv")
         )
-        DataIngestion.load_files(repo, data_dir, spec, "custom_table")
-        DataIngestion.load_files(repo, data_dir, spec; schema)
+        DataIngestion.load_files(repo, [abspath(data_dir, "pollution.csv")], "custom_table")
+        DataIngestion.load_files(repo, [abspath(data_dir, "pollution.csv")]; schema)
     end
 
     f1 = DataIngestion.IntervalFilter(
@@ -199,13 +198,12 @@ end
     repo = Repository()
     schema = "schm"
     DBInterface.execute(Returns(nothing), repo, "CREATE SCHEMA schm")
-    spec = JSON.parsefile(joinpath(@__DIR__, "static", "data.json"))
     mktempdir() do data_dir
         Downloads.download(
             "https://raw.githubusercontent.com/jbrownlee/Datasets/master/pollution.csv",
             joinpath(data_dir, "pollution.csv")
         )
-        DataIngestion.load_files(repo, data_dir, spec; schema)
+        DataIngestion.load_files(repo, [abspath(data_dir, "pollution.csv")]; schema)
     end
     info = DataIngestion.summarize(repo, "source"; schema)
     df = DBInterface.execute(DataFrame, repo, "FROM schm.source")

@@ -126,7 +126,6 @@ end
 end
 
 @testset "node_digraph" begin
-    spec = JSON.parsefile(joinpath(@__DIR__, "static", "configs", "spec.json"))
     repo = Repository()
 
     mktempdir() do dir
@@ -134,7 +133,7 @@ end
             "https://raw.githubusercontent.com/jbrownlee/Datasets/master/pollution.csv",
             joinpath(dir, "pollution.csv")
         )
-        DataIngestion.load_files(repo, dir, spec["data"])
+        DataIngestion.load_files(repo, [abspath(dir, "pollution.csv")])
     end
     d = TOML.parsefile(joinpath(@__DIR__, "static", "configs", "groups.toml"))
     pipeline = Pipelines.Pipeline(d["nodes"], d["groups"])

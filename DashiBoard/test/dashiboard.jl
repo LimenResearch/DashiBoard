@@ -135,11 +135,10 @@ mktempdir() do ws
     mkdir(joinpath(pipeline_dir, ".cache"))
     write(joinpath(pipeline_dir, ".cache", "cards.json"), JSON.json(cards_doc))
 
-    load_config = JSON.parsefile(joinpath(@__DIR__, "static", "load.json"))
     pipeline_config = JSON.parsefile(joinpath(@__DIR__, "static", "pipeline.json"))
 
     repo = DashiBoard.REPOSITORY[]
-    DataIngestion.load_files(repo, data_dir, load_config)
+    DataIngestion.load_files(repo, [abspath(data_dir, "pollution.csv")])
 
     filters = DataIngestion.Filter.(pipeline_config["filters"])
     DataIngestion.select(repo, filters)

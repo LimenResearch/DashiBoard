@@ -125,14 +125,13 @@
 end
 
 mktempdir() do dir
-    spec = JSON.parsefile(joinpath(@__DIR__, "static", "configs", "spec.json"))
     repo = Repository()
     Downloads.download(
         "https://raw.githubusercontent.com/jbrownlee/Datasets/master/pollution.csv",
         joinpath(dir, "pollution.csv")
     )
-    DataIngestion.load_files(repo, dir, spec["data"])
-    filters = DataIngestion.Filter.(spec["filters"])
+    DataIngestion.load_files(repo, [abspath(dir, "pollution.csv")])
+    filters = DataIngestion.Filter.([])
     DataIngestion.select(repo, filters)
 
     @testset "cards" begin

@@ -7,7 +7,7 @@ public init_workspace, provenance, install_deployment, serve_deployment
 
 using Base: Fix1
 
-using Base.ScopedValues: @with, ScopedValue
+using Base.ScopedValues: ScopedValue
 
 using HTTP: HTTP, startread, startwrite, closeread
 

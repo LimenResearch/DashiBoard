@@ -108,25 +108,6 @@ end
 # What a file under a kind's directory is expected to be.
 const EXPECTED_KIND = Dict(:data => "table", :pipeline => "cards", :filter => "filters")
 
-# TODO: unify with `DataIngestion.acceptable_paths`
-"""
-    files_under(base; except) -> Vector{String}
-
-Every file under `base`, as paths relative to it, sorted. Hidden entries are skipped.
-"""
-function files_under(base::AbstractString)
-    found = String[]
-    for (root, dirs, names) in walkdir(base)
-        # `walkdir` is top-down, so pruning `dirs` in place keeps it out of them.
-        filter!(dir -> !startswith(dir, "."), dirs)
-        for name in names
-            startswith(name, ".") && continue
-            push!(found, normpath(relpath(joinpath(root, name), base)))
-        end
-    end
-    return sort!(found)
-end
-
 # How a kind's directory reads from the workspace: `data`, a longer path when it is nested, the
 # whole path when it is elsewhere, and "." when it is the workspace itself.
 function folder_label(base::AbstractString, root::AbstractString)
@@ -163,12 +144,19 @@ function list_files(::AbstractDict)
         :pipeline => pointer(:pipeline),
         :filter => pointer(:filter)
     )
-    for (kind, base) in bases
-        for path in files_under(base)
-            push!(files, (; path, kind = EXPECTED_KIND[kind]))
+    kinds = sort!(collect(keys(bases)), by = Fix1(getindex, EXPECTED_KIND))
+    for kind in kinds
+        expected_kind = EXPECTED_KIND[kind]
+        files_under = DataIngestion.acceptable_paths(
+            bases[kind];
+            acceptable_dir = !startswith("."),
+            acceptable_file = !startswith("."),
+            sort = true
+        )
+        for path in files_under
+            push!(files, (; path, kind = expected_kind))
         end
     end
-    sort!(files, by = file -> (file.kind, file.path))
 
     workspace = workspace_directory()
     folders = (;

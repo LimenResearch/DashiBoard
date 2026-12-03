@@ -5,7 +5,7 @@ function _start_worker(
         config::WorkspaceConfig = read_workspace_file(workspace)
     )
 
-    handlers, _, _, scope = get_handlers(m, workspace, config)
+    handlers, _, scope = get_handlers(m, workspace, config)
     return start_worker(job -> DashiBase.apply_handlers(handlers, job; scope), job_queue)
 end
 

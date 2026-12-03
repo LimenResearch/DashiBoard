@@ -156,7 +156,7 @@ mktempdir() do ws
         @test_throws ArgumentError DashiBoard.pointer(:nowhere)
     end
 
-    handlers, stream_handlers, probe_handlers, scope = DashiBoard.get_handlers(
+    handlers, stream_handlers, scope = DashiBoard.get_handlers(
         ws;
         data_dir,
         pipeline_dir,
@@ -164,6 +164,8 @@ mktempdir() do ws
         model_dir,
         training_dir
     )
+
+    probe_handlers = DashiBase.probe_handlers(handlers)
 
     roundtrip(x) = JSON.parse(JSON.json(x))
 
@@ -1000,7 +1002,7 @@ mktempdir() do ws
 
     # A data directory that does not exist answers an empty listing rather than failing it.
     @testset "a missing data directory" begin
-        nowhere, _, _, _scope = DashiBoard.get_handlers(joinpath(data_dir, "does-not-exist"); model_dir, training_dir)
+        nowhere, _, _scope = DashiBoard.get_handlers(joinpath(data_dir, "does-not-exist"); model_dir, training_dir)
         listed = caller(nowhere, _scope)("list-files", Dict())["result"]
         @test listed["files"] == []
     end
@@ -1063,7 +1065,7 @@ mktempdir() do ws
             write(joinpath(ws, "data", "t.csv"), "a,b\n1,2\n")
             write(joinpath(ws, "pipeline", "sub", "p.json"), JSON.json(cards_doc))
             write(joinpath(ws, "filter", "f.json"), JSON.json(Dict("numerical" => Dict(), "categorical" => Dict())))
-            laid, _, _, _scope = DashiBoard.get_handlers(
+            laid, _, _scope = DashiBoard.get_handlers(
                 ws; model_dir, training_dir,
                 data_dir = joinpath(ws, "data"), pipeline_dir = joinpath(ws, "pipeline"), filter_dir = joinpath(ws, "filter"),
             )
@@ -1089,7 +1091,7 @@ mktempdir() do ws
             # reach and the general route may not.
             elsewhere = mktempdir()
             model_text = read(joinpath(model_dir, "dense.toml"), String)
-            _handlers, _, _, _scope = DashiBoard.get_handlers(ws; model_dir = elsewhere, training_dir)
+            _handlers, _, _scope = DashiBoard.get_handlers(ws; model_dir = elsewhere, training_dir)
             apost = caller(_handlers, _scope)
             @test haskey(apost("write-model", Dict("path" => "m.toml", "text" => model_text)), "result")
             @test apost("read-model", Dict("path" => "m.toml"))["result"]["parsed"]["name"] == "basic"

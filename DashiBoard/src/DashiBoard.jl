@@ -41,6 +41,7 @@ using FunSQL:
     Fun
 
 using DashiBase: @constructible, to_config, StringDict, Maybe, ProbedThunk, DashiBase
+using QueueManager: QueueManager, ChannelJobQueue, queue_job!, start_worker
 using DuckDBUtils: Repository, export_table, to_nrow, colnames, DuckDBUtils
 
 using DataIngestion: data_path, Filter, VariableSummary, DataIngestion
@@ -55,6 +56,11 @@ import AlgebraOfGraphics, CairoMakie
 const cache_directory() = @get_scratch!("cache")
 
 const REPOSITORY = Ref{Repository}()
+
+# The queue that offloads CPU-heavy work (running a pipeline) from the task that is serving the
+# request. One queue, one worker, for the lifetime of the process: a `ChannelJobQueue` for now,
+# swappable later for a Redis-backed one without this module noticing. See `run_as_job`.
+const JOB_QUEUE = Ref{ChannelJobQueue}()
 
 const ID_VAR = ScopedValue("_id")
 
@@ -76,6 +82,7 @@ const EXTENSIONS = ScopedValue(Dict{String, ExtensionConfig}())
 const EXTENSION_OF = ScopedValue(Dict{String, String}())
 
 include("workspace.jl")
+include("start_worker.jl")
 include("interface.jl")
 include("handlers.jl")
 include("bundle.jl")

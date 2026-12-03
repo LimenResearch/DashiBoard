@@ -1,4 +1,5 @@
 using QueueManager
+using Distributed
 using Test
 
 @testset "ChannelJobQueue" begin
@@ -34,4 +35,30 @@ end
 
     close(queue)
     wait(worker)
+end
+
+@testset "RemoteJobQueue" begin
+    pid = only(addprocs(1; exeflags = "--project=$(Base.active_project())"))
+    try
+        Distributed.remotecall_eval(Main, pid, :(using QueueManager))
+        queue = RemoteJobQueue(pid)
+
+        # `start_worker` runs on `pid` itself: the one process meant to own whatever resource
+        # (a database connection, say) the jobs need exclusive access to.
+        worker = @spawnat pid start_worker(queue) do job, q
+            job * 2
+        end
+
+        queue_job!(queue, 1)
+        queue_job!(queue, 2)
+
+        notifications = notification_channel(queue)
+        @test take!(notifications) == 2
+        @test take!(notifications) == 4
+
+        close(queue)
+        fetch(worker)
+    finally
+        rmprocs(pid)
+    end
 end

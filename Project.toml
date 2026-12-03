@@ -32,4 +32,5 @@ DashiBoard = { path = "DashiBoard" }
 DataIngestion = { path = "DataIngestion" }
 DuckDBUtils = { path = "DuckDBUtils" }
 Pipelines = { path = "Pipelines" }
+QueueManager = { path = "QueueManager" }
 StreamlinerCore = { path = "StreamlinerCore" }

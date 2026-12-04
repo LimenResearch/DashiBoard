@@ -1,7 +1,8 @@
-using DashiBoard, Test
-using DashiBase: DashiBase
+using DashiBoard, DataIngestion, Test, Downloads
+using DashiBase: apply_handlers, JSONRequest, DashiBase
 using JSON: JSON
 using HTTP: HTTP
+using QueueManager: ChannelJobQueue, QueueManager
 
 @testset "resolving workspace" begin
     ws = joinpath(@__DIR__, "static", "workspace")
@@ -27,7 +28,7 @@ end
     include("static/workspace/launch.jl")
 
     try
-        handlers, _, _, scope = DashiBoard.get_handlers(Extensions, WORKSPACE, CONFIG)
+        handlers, _, scope = DashiBoard.get_handlers(Extensions, WORKSPACE, CONFIG)
 
         params = Dict("cols" => ["a"], "nodes" => String[], "groups" => String[], "include" => ["cards"])
         req = DashiBase.JSONRequest(; method = "get-card-ir", params, id = 1)
@@ -46,4 +47,36 @@ end
     finally
         close(SERVER)
     end
+end
+
+mktempdir() do ws
+    data_dir = joinpath(ws, "data") |> mkdir
+    Downloads.download(
+        "https://raw.githubusercontent.com/jbrownlee/Datasets/master/pollution.csv",
+        joinpath(data_dir, "pollution.csv")
+    )
+    DataIngestion.load_files(
+        DashiBoard.REPOSITORY[],
+        [abspath(data_dir, "pollution.csv")],
+        "source",
+        row_number = DashiBoard.ID_VAR[]
+    )
+
+    job_queue = ChannelJobQueue(Channel(Inf), Channel(Inf))
+    config = DashiBoard.WorkspaceConfig()
+
+    errormonitor(
+        Threads.@spawn DashiBoard.start_rpc_worker(
+            job_queue, Main, ws, config
+        )
+    )
+
+    handlers, _, scope = DashiBoard.get_handlers(Main, ws, config)
+    queued_handlers = DashiBoard.queued_handlers(handlers, job_queue)
+    method = "train-evaluate-pipeline"
+    params = JSON.parsefile(joinpath(@__DIR__, "static", "pipeline-groups.json"))
+    req = JSONRequest(; method, params, id = 0)
+    resp = apply_handlers(queued_handlers, req; scope)
+    res = take!(QueueManager.notification_channel(job_queue))
+    close(QueueManager.job_channel(job_queue))
 end

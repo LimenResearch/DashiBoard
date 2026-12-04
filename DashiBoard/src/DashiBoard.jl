@@ -5,7 +5,7 @@ public launch, default_parser
 # What a deployment's install and `serve.jl` call.
 public init_workspace, provenance, install_deployment, serve_deployment
 
-using Base: Fix1
+using Base: Fix1, Fix2
 
 using Base.ScopedValues: ScopedValue
 
@@ -40,7 +40,8 @@ using FunSQL:
     Desc,
     Fun
 
-using DashiBase: @constructible, to_config, StringDict, Maybe, ProbedThunk, DashiBase
+using DashiBase: @constructible, to_config, map_into, StringDict, Maybe, ProbedThunk, DashiBase
+using QueueManager: QueueManager, AbstractJobQueue, queue_job!, start_worker
 using DuckDBUtils: Repository, export_table, to_nrow, colnames, DuckDBUtils
 
 using DataIngestion: data_path, Filter, VariableSummary, DataIngestion
@@ -76,6 +77,7 @@ const EXTENSIONS = ScopedValue(Dict{String, ExtensionConfig}())
 const EXTENSION_OF = ScopedValue(Dict{String, String}())
 
 include("workspace.jl")
+include("start_worker.jl")
 include("interface.jl")
 include("handlers.jl")
 include("bundle.jl")

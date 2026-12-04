@@ -141,9 +141,11 @@ function get_method(handlers::AbstractDict, req::JSONRequest)
     end
 end
 
+unsafe_validate_method(method, req::JSONRequest) = method(req.params)
+
 function validate_method(method, req)
     return try
-        method(req.params)
+        unsafe_validate_method(method, req)
     catch e
         error = json_error(invalid_params, e)
         JSONFailure(; req.id, error)

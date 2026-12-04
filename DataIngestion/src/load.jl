@@ -80,6 +80,7 @@ data_path(path::AbstractString)::String = abspath(DATA_DIR[], path)
         schema::Union{AbstractString, Nothing} = nothing,
         virtual::Bool = false,
         filename::Union{AbstractString, Nothing} = nothing,
+        row_number::Union{AbstractString, Nothing} = nothing,
         kwargs...
     )
 

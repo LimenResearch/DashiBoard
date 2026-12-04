@@ -5,7 +5,7 @@ public launch, default_parser
 # What a deployment's install and `serve.jl` call.
 public init_workspace, provenance, install_deployment, serve_deployment
 
-using Base: Fix1
+using Base: Fix1, Fix2
 
 using Base.ScopedValues: ScopedValue
 
@@ -40,8 +40,8 @@ using FunSQL:
     Desc,
     Fun
 
-using DashiBase: @constructible, to_config, StringDict, Maybe, ProbedThunk, DashiBase
-using QueueManager: QueueManager, ChannelJobQueue, queue_job!, start_worker
+using DashiBase: @constructible, to_config, map_into, StringDict, Maybe, ProbedThunk, DashiBase
+using QueueManager: QueueManager, AbstractJobQueue, queue_job!, start_worker
 using DuckDBUtils: Repository, export_table, to_nrow, colnames, DuckDBUtils
 
 using DataIngestion: data_path, Filter, VariableSummary, DataIngestion
@@ -56,11 +56,6 @@ import AlgebraOfGraphics, CairoMakie
 const cache_directory() = @get_scratch!("cache")
 
 const REPOSITORY = Ref{Repository}()
-
-# The queue that offloads CPU-heavy work (running a pipeline) from the task that is serving the
-# request. One queue, one worker, for the lifetime of the process: a `ChannelJobQueue` for now,
-# swappable later for a Redis-backed one without this module noticing. See `run_as_job`.
-const JOB_QUEUE = Ref{ChannelJobQueue}()
 
 const ID_VAR = ScopedValue("_id")
 

@@ -1,4 +1,4 @@
-function _start_worker(
+function start_rpc_worker(
         job_queue::QueueManager.AbstractJobQueue,
         m::Module,
         workspace::AbstractString,
@@ -6,16 +6,24 @@ function _start_worker(
     )
 
     handlers, _, scope = get_handlers(m, workspace, config)
-    return start_worker(job -> DashiBase.apply_handlers(handlers, job; scope), job_queue)
+    start_worker(job_queue) do req, _
+        # TODO: ensure this cannot throw
+        return DashiBase.apply_handlers(handlers, req; scope)
+    end
+    return
 end
 
-struct QueuedThunk{T, Q}
-    thunk::T
+struct QueuedHandler{T, Q <: AbstractJobQueue}
+    handler::T
     queue::Q
 end
 
-function (q::QueuedThunk)(spec)
-    thunk = q.thunk(spec)
-    queue_job!(q.queue, spec)
-    return DashiBase.probe(thunk)
+function DashiBase.unsafe_validate_method(q::QueuedHandler, req::DashiBase.JSONRequest)
+    thunk = DashiBase.unsafe_validate_method(q.handler, req)
+    queue_job!(q.queue, req)
+    return Returns(DashiBase.probe(thunk))
+end
+
+function queued_handlers(handlers::AbstractDict, job_queue::AbstractJobQueue)
+    return map_into(Fix2(QueuedHandler, job_queue), StringDict, handlers)
 end

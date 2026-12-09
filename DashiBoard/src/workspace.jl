@@ -113,7 +113,6 @@ function get_handlers(m::Module, workspace::AbstractString, config::WorkspaceCon
     filter_dir::String = abspath(workspace, directories.filter)
     model_dir::String = abspath(workspace, directories.model)
     training_dir::String = abspath(workspace, directories.training)
-    repository_path::String = abspath(workspace, repository.path)
 
     plugin_modules = Module[getglobal(m, Symbol(ext)) for (ext, cfg) in pairs(extensions) if cfg.is_plugin]
     plugins = Parser[plugin_module.DEFAULT_PARSER for plugin_module in plugin_modules]
@@ -121,7 +120,7 @@ function get_handlers(m::Module, workspace::AbstractString, config::WorkspaceCon
     extension_of = provenance(plugin_modules)
 
     return get_handlers(
-        abspath(workspace), default_repository(workspace, config);
+        abspath(workspace), default_repository(workspace, config.repository);
         data_dir, pipeline_dir, filter_dir, model_dir, training_dir,
         parser, extensions, extension_of
     )

@@ -55,15 +55,17 @@ mktempdir() do ws
         "https://raw.githubusercontent.com/jbrownlee/Datasets/master/pollution.csv",
         joinpath(data_dir, "pollution.csv")
     )
+    config = DashiBoard.WorkspaceConfig()
+    repository = DashiBoard.default_repository(ws, config.repository)
+
     DataIngestion.load_files(
-        DashiBoard.REPOSITORY[],
+        repository,
         [abspath(data_dir, "pollution.csv")],
         "source",
         row_number = DashiBoard.ID_VAR[]
     )
 
     job_queue = ChannelJobQueue(Channel(Inf), Channel(Inf))
-    config = DashiBoard.WorkspaceConfig()
 
     errormonitor(
         Threads.@spawn DashiBoard.start_rpc_worker(

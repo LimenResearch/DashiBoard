@@ -13,8 +13,6 @@ using HTTP: HTTP, startread, startwrite, closeread
 
 using Logging: Logging, AbstractLogger, with_logger, current_logger
 
-using Scratch: @get_scratch!
-
 using StructUtils: @kwarg
 
 using JSON: JSON
@@ -53,9 +51,7 @@ using StreamlinerCore: StreamlinerCore
 # load the PipelinesMakie extension
 import AlgebraOfGraphics, CairoMakie
 
-const cache_directory() = @get_scratch!("cache")
-
-const REPOSITORY = Ref{Repository}()
+const REPOSITORY = ScopedValue{Repository}()
 
 const ID_VAR = ScopedValue("_id")
 
@@ -83,16 +79,5 @@ include("handlers.jl")
 include("bundle.jl")
 include("middleware.jl")
 include("launch.jl")
-
-function __init__()
-    # DuckDB is single-writer, and the scratchspace path is fixed per package — so every
-    # DashiBoard process contends for one file, and the test suite is just another process:
-    # running it while a server is up fails at load with "Conflicting lock is held".
-    # `DASHIBOARD_CACHE` lets a caller opt out; the default is unchanged.
-    cache = get(ENV, "DASHIBOARD_CACHE", cache_directory())
-    mkpath(cache)
-    REPOSITORY[] = Repository(joinpath(cache, "db.duckdb"))
-    return
-end
 
 end

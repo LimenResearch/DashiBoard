@@ -1,5 +1,6 @@
 function get_handlers(
-        workspace::AbstractString;
+        workspace::AbstractString,
+        repository::Repository = Repository(abspath(workspace, "db.duckdb"));
         data_dir::AbstractString = mkpath(abspath(workspace, "data")),
         pipeline_dir::AbstractString = mkpath(abspath(workspace, "pipeline")),
         filter_dir::AbstractString = mkpath(abspath(workspace, "filter")),
@@ -40,6 +41,7 @@ function get_handlers(
         Pipelines.MODEL_DIR => model_dir,
         Pipelines.TRAINING_DIR => training_dir,
         DataIngestion.DATA_DIR => data_dir,
+        REPOSITORY => repository,
         WORKSPACE => workspace,
         PIPELINE_DIR => pipeline_dir,
         FILTER_DIR => filter_dir,
@@ -97,7 +99,8 @@ deployment's layout and `dashiboard.toml` turn into these keywords. `extensions`
 `extension_of` are the extensions loaded and what each registered, for a download to name them.
 """
 function launch(
-        workspace::AbstractString;
+        workspace::AbstractString,
+        repository::Repository = Repository(abspath(workspace, "db.duckdb"));
         host::AbstractString = "127.0.0.1",
         port::Integer = 8080,
         async::Bool = false,
@@ -112,7 +115,7 @@ function launch(
     )
 
     handlers, stream_handlers, scope = get_handlers(
-        workspace;
+        workspace, repository;
         data_dir, pipeline_dir, filter_dir, model_dir, training_dir,
         parser, extensions, extension_of,
     )

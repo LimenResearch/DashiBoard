@@ -1,5 +1,6 @@
 using HTTP, DataIngestion, Pipelines, JSON, DBInterface, DataFrames
 using DashiBase: apply_handlers, JSONRequest, DashiBase
+using DuckDBUtils: Repository
 using ZipArchives: ZipReader, zip_names, zip_readentry
 using TOML: TOML
 using Sockets: Sockets
@@ -137,7 +138,7 @@ mktempdir() do ws
 
     pipeline_config = JSON.parsefile(joinpath(@__DIR__, "static", "pipeline.json"))
 
-    repo = DashiBoard.REPOSITORY[]
+    repo = Repository()
     DataIngestion.load_files(repo, [abspath(data_dir, "pollution.csv")])
 
     filters = DataIngestion.Filter.(pipeline_config["filters"])
@@ -558,7 +559,9 @@ mktempdir() do ws
         resp, bytes = post("fetch-data", params, path)
         headers = resp["result"]
         tbl = JSON.parse(bytes)
-        df = DBInterface.execute(DataFrame, DashiBoard.REPOSITORY[], "FROM selection")
+
+        r = Dict(scope)[DashiBoard.REPOSITORY] # the repo being used is the one in the scope
+        df = DBInterface.execute(DataFrame, r, "FROM selection")
         @test tbl["length"] == nrow(df)
         @test [row["No"] for row in tbl["values"]] == df.No[11:60]
         @test headers == Dict(
@@ -570,7 +573,7 @@ mktempdir() do ws
         # emits bare `NaN`/`Infinity`, which a browser's JSON.parse rejects.
         # Julia's parser accepts those tokens, so this asserts on the text.
         DBInterface.execute(
-            Returns(nothing), DashiBoard.REPOSITORY[],
+            Returns(nothing),r,
             """
             CREATE OR REPLACE TABLE selection AS
                 SELECT 'inf'::DOUBLE AS invalid, 'NaN'::DOUBLE AS bad, 2.5 AS good, 'x' AS s;

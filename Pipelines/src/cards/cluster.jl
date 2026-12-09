@@ -44,21 +44,22 @@ inequality — so parsing and the schema only accept true metrics.
     dissimilarity::D = EuclideanMethod()
     radius::Float64 & (dashi = NumberIR(exclusiveMinimum = 0),)
     min_neighbors::Int = 1 & (dashi = IntegerIR(minimum = 1),)
+    min_weight::Maybe{Float64} = nothing
     min_cluster_size::Int = 1 & (dashi = IntegerIR(minimum = 1),)
 end
 
 function (m::DBSCANMethod)(X; weights)
     (; radius, min_neighbors, min_cluster_size) = m
-    isnothing(weights) || @warn "Weights not supported in DBSCAN"
+    min_weight = something(m.min_weight, min_neighbors)
     metric = get_dissimilarity(m.dissimilarity)
     return if metric isa UnionMinkowskiMetric
         # with Minkowski metric, the algorithm constructs a KDTree and avoids quadratic cost
-        dbscan(X, radius; metric, min_neighbors, min_cluster_size)
+        dbscan(X, radius; metric, weights, min_neighbors, min_weight, min_cluster_size)
     else
         # FIXME: avoid quadratic cost (BallTree or custom tree)
         dbscan(
             pairwise(metric, X, dims = 2), radius;
-            metric = nothing, min_neighbors, min_cluster_size,
+            metric = nothing, weights, min_neighbors, min_weight, min_cluster_size,
         )
     end 
 end

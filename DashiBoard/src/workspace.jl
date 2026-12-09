@@ -93,7 +93,11 @@ function provenance(modules::AbstractVector)
     return table
 end
 
-function get_handlers(m::Module, workspace::AbstractString, config::WorkspaceConfig = read_workspace_file(workspace))
+function get_handlers(
+        m::Module, workspace::AbstractString, config::WorkspaceConfig = read_workspace_file(workspace);
+        store::Maybe{AbstractStore} = nothing, registry::Maybe{AbstractRegistry} = nothing,
+        callbacks::NamedTuple = (;)
+    )
     (; directories, extensions) = config
 
     # note: ensure we support S3 buckets, both here and in `get_handlers` and `launch` defaults
@@ -111,16 +115,17 @@ function get_handlers(m::Module, workspace::AbstractString, config::WorkspaceCon
     return get_handlers(
         abspath(workspace);
         data_dir, pipeline_dir, filter_dir, model_dir, training_dir,
-        parser, extensions, extension_of
+        parser, extensions, extension_of, store, registry, callbacks
     )
 end
 
 function launch(
         m::Module, workspace::AbstractString, config::WorkspaceConfig = read_workspace_file(workspace);
-        async::Bool = false
+        async::Bool = false, store::Maybe{AbstractStore} = nothing, registry::Maybe{AbstractRegistry} = nothing,
+        callbacks::NamedTuple = (;)
     )
 
-    handlers, stream_handlers, probe_handlers, scope = get_handlers(m, workspace, config)
+    handlers, stream_handlers, probe_handlers, scope = get_handlers(m, workspace, config; store, registry, callbacks)
     (; host, port) = config.server
     return launch(handlers, stream_handlers, probe_handlers; scope, host, port, async)
 end

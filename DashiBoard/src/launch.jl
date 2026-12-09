@@ -7,8 +7,15 @@ function get_handlers(
         training_dir::AbstractString = mkpath(abspath(workspace, "training")),
         parser::Pipelines.Parser = Pipelines.default_parser(),
         extensions::AbstractDict = Dict{String, ExtensionConfig}(),
-        extension_of::AbstractDict = Dict{String, String}()
+        extension_of::AbstractDict = Dict{String, String}(),
+        store::Maybe{AbstractStore} = nothing,
+        registry::Maybe{AbstractRegistry} = nothing,
+        callbacks::NamedTuple = (;)
     )
+
+    # A misspelt event would otherwise be a list nothing ever calls.
+    unknown = setdiff(keys(callbacks), (:load, :select, :train, :eval))
+    isempty(unknown) || throw(ArgumentError("no event named $(join(unknown, ", ")) for callbacks"))
 
     handlers, stream_handlers = StringDict(), StringDict()
 
@@ -26,6 +33,7 @@ function get_handlers(
     end
 
     handlers["load-files"] = StructuredHandler(load_files, :load)
+    handlers["load-source"] = StructuredHandler(load_source, :load)
     handlers["get-card-ir"] = get_card_ir
     handlers["validate-card"] = StructuredHandler(validate_card, :pipeline)
     handlers["evaluate-pipeline"] = evaluate_pipeline
@@ -45,6 +53,13 @@ function get_handlers(
         FILTER_DIR => filter_dir,
         EXTENSIONS => extensions,
         EXTENSION_OF => extension_of,
+        STORE => store,
+        REGISTRY => registry,
+        # `callbacks` names lists by event: `(; train = [f, g])`; an event not named has none.
+        LOAD_CALLBACK => collect(Any, get(callbacks, :load, ())),
+        SELECT_CALLBACK => collect(Any, get(callbacks, :select, ())),
+        TRAIN_CALLBACK => collect(Any, get(callbacks, :train, ())),
+        EVAL_CALLBACK => collect(Any, get(callbacks, :eval, ())),
     )
 
     return handlers, stream_handlers, DashiBase.probe_handlers(handlers), scope
@@ -86,7 +101,7 @@ function launch(
 end
 
 """
-    launch(workspace; host, port, async, data_dir, pipeline_dir, filter_dir, model_dir, training_dir, parser)
+    launch(workspace; host, port, async, data_dir, pipeline_dir, filter_dir, model_dir, training_dir, parser, store, registry, callbacks)
 
 Serve DashiBoard for `workspace`, the directory every file route is confined to.
 
@@ -95,6 +110,9 @@ Five directories say where each kind of file is: `data_dir` the tables, `pipelin
 the workspace itself, which is a flat folder with everything in it; `serve_deployment` is where a
 deployment's layout and `dashiboard.toml` turn into these keywords. `extensions` and
 `extension_of` are the extensions loaded and what each registered, for a download to name them.
+`store` and `registry` are a plugin's `AbstractStore` and `AbstractRegistry`; without them, runs
+keep nothing beyond the request and record nothing. `callbacks` names, by event (`load`,
+`select`, `train`, `eval`), the functions that follow a run as it happens.
 """
 function launch(
         workspace::AbstractString;
@@ -108,13 +126,16 @@ function launch(
         training_dir::AbstractString = workspace,
         parser::Pipelines.Parser = Pipelines.default_parser(),
         extensions::AbstractDict = Dict{String, ExtensionConfig}(),
-        extension_of::AbstractDict = Dict{String, String}()
+        extension_of::AbstractDict = Dict{String, String}(),
+        store::Maybe{AbstractStore} = nothing,
+        registry::Maybe{AbstractRegistry} = nothing,
+        callbacks::NamedTuple = (;)
     )
 
     handlers, stream_handlers, probe_handlers, scope = get_handlers(
         workspace;
         data_dir, pipeline_dir, filter_dir, model_dir, training_dir,
-        parser, extensions, extension_of,
+        parser, extensions, extension_of, store, registry, callbacks,
     )
 
     return launch(handlers, stream_handlers, probe_handlers; scope, host, port, async)

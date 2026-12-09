@@ -1,6 +1,13 @@
-const SELECT_CALLBACK = ScopedValue{Any}(Returns(nothing))
-const TRAIN_CALLBACK = ScopedValue{Any}(Returns(nothing))
-const EVAL_CALLBACK = ScopedValue{Any}(Returns(nothing))
+# What streams a run's progress as it happens (the registry, in `seams.jl`, keeps the record). Each is
+# a list, called in order with the run's id first: `f(run_id)` after the load and the selection,
+# `f(run_id, node)` after each node trains, `f(run_id, node, output_names)` after each evaluates.
+# Train and eval run on several threads at once.
+const LOAD_CALLBACK = ScopedValue{Vector{Any}}(Any[])
+const SELECT_CALLBACK = ScopedValue{Vector{Any}}(Any[])
+const TRAIN_CALLBACK = ScopedValue{Vector{Any}}(Any[])
+const EVAL_CALLBACK = ScopedValue{Vector{Any}}(Any[])
+
+fire(callbacks, run_id, args...) = foreach(f -> f(run_id, args...), callbacks)
 
 abstract type ValidatedCallable end
 
@@ -23,17 +30,42 @@ end
 
 @constructible TableConfig
 
+# `run_id`, on the three requests, names the run a registry records the step under (`seams.jl`).
 @kwarg struct LoadFiles <: ValidatedCallable
     files::FilesConfig
     table::TableConfig
+    run_id::Maybe{Int64} = nothing
 end
 
 @constructible LoadFiles
 
-function ((; files, table)::LoadFiles)()
+function (load::LoadFiles)()
+    (; files, table, run_id) = load
     paths = data_path.(files.files)
     DataIngestion.load_files(REPOSITORY[], paths, table.table; table.schema, row_number = table.id_var)
-    return DataIngestion.summarize(REPOSITORY[], table.table; table.schema)
+    summaries = DataIngestion.summarize(REPOSITORY[], table.table; table.schema)
+    log_load(REGISTRY[], run_id, load, summaries)
+    fire(LOAD_CALLBACK[], run_id)
+    return summaries
+end
+
+# A load from a source only the store can read (an external database table, say): DashiBoard passes
+# `source` through without looking at it, and the table comes out as a file load's would.
+@kwarg struct LoadSource <: ValidatedCallable
+    source::StringDict
+    table::TableConfig
+    run_id::Maybe{Int64} = nothing
+end
+
+@constructible LoadSource
+
+function (load::LoadSource)()
+    (; source, table, run_id) = load
+    load_data!(STORE[], REPOSITORY[], source, table.table; table.schema, row_number = table.id_var)
+    summaries = DataIngestion.summarize(REPOSITORY[], table.table; table.schema)
+    log_load(REGISTRY[], run_id, load, summaries)
+    fire(LOAD_CALLBACK[], run_id)
+    return summaries
 end
 
 @kwarg struct SelectionConfig
@@ -47,11 +79,13 @@ end
     source::TableConfig
     destination::TableConfig
     selection::SelectionConfig
+    run_id::Maybe{Int64} = nothing
 end
 
 @constructible SelectData
 
-function ((; source, destination, selection)::SelectData)()
+function (select::SelectData)()
+    (; source, destination, selection, run_id) = select
     (; table, schema) = destination
     virtual = true
     # work-around in case source and destination belong to different schemas
@@ -66,6 +100,8 @@ function ((; source, destination, selection)::SelectData)()
             REPOSITORY[], selection.filters, src => table; schema, transform
         )
     end
+    log_select(REGISTRY[], run_id, select)
+    fire(SELECT_CALLBACK[], run_id)
     return
 end
 
@@ -82,15 +118,18 @@ end
         visualization::String
         graph::String
         report::Vector{StringDict}
+        run_id::Union{Int64, Nothing}
     end
 
-Structure to encode outcome of training or evaluation run.
+Structure to encode outcome of training or evaluation run. `run_id` is the run's id, for a later
+run to name as `from_id`; `nothing` when neither the caller nor a registry gave one.
 """
 @kwarg struct Result
     report::Vector{StringDict}
     visualization::Vector{Maybe{String}}
     summaries::Vector{VariableSummary}
     graph::String
+    run_id::Maybe{Int64} = nothing
 end
 
 @constructible Result
@@ -100,6 +139,11 @@ end
     proxy::TableConfig = table
     pipeline::PipelineConfig
     train::Bool
+    run_id::Maybe{Int64} = nothing
+    # The run whose weights this one starts from: evaluated as trained there, or trained further.
+    from_id::Maybe{Int64} = nothing
+    # Where a registry exports the run's outputs; passed to it unread.
+    destination::Maybe{StringDict} = nothing
 end
 
 @constructible RunPipeline
@@ -119,6 +163,23 @@ function get_thunk(rp::RunPipeline)
             kind = "pipeline", cols,
             errors = [issue.message for issue in issues], issues, referable = may_refer,
         )
+        throw(DashiBase.StructuredException(to_config(failure)))
+    end
+
+    # With a registry, evaluating without training has to say whose weights to use: there are none
+    # in the request otherwise. Here rather than at construction so the probe reports it too.
+    if !train && isnothing(rp.from_id) && !isnothing(REGISTRY[])
+        issue = (;
+            pointer = "/from_id",
+            reason = "required",
+            severity = "error",
+            found = nothing,
+            allowed = nothing,
+            missing = ["from_id"],
+            related = String[],
+            message = "an evaluation names the run to take the weights from (`from_id`)",
+        )
+        failure = (; kind = "pipeline", cols, errors = [issue.message], issues = [issue], referable = may_refer)
         throw(DashiBase.StructuredException(to_config(failure)))
     end
 
@@ -202,17 +263,26 @@ function get_thunk(rp::RunPipeline)
         throw(DashiBase.StructuredException(to_config(failure)))
     end
 
-    return ProbedThunk(probe) do
+    # Called with the id the caller issued for the whole run (`execute_pipeline`), or on its own.
+    function run(run_id = rp.run_id)
+        # Read here, not in the threads Pipelines starts: each node calls them as it finishes.
+        train_callbacks, eval_callbacks = TRAIN_CALLBACK[], EVAL_CALLBACK[]
+        train_callback = node -> fire(train_callbacks, run_id, node)
+        eval_callback = (node, output_names) -> fire(eval_callbacks, run_id, node, output_names)
         return try
+            isnothing(rp.from_id) || load_weights!(STORE[], rp.from_id, pipeline.nodes)
             if train
                 Pipelines.train_evaljoin!(
                     REPOSITORY[], pipeline, table.table, table.id_var;
-                    train_callback = TRAIN_CALLBACK[], eval_callback = EVAL_CALLBACK[], table.schema
+                    train_callback, eval_callback, table.schema
                 )
+                # After evaluation, not per node as each trains: evaluating replaces a node's state.
+                # A run with no id could never be named again, so there is nothing to keep it under.
+                isnothing(run_id) || save_weights(STORE[], run_id, pipeline.nodes)
             else
                 Pipelines.evaljoin(
                     REPOSITORY[], pipeline, table.table, table.id_var;
-                    eval_callback = EVAL_CALLBACK[], table.schema
+                    eval_callback, table.schema
                 )
             end
             # FIXME: this signature should include table, schema and id_var
@@ -222,7 +292,7 @@ function get_thunk(rp::RunPipeline)
             graph = sprint(Pipelines.graphviz, pipeline)
             # Recomputed: the pipeline has added its output columns since `available` was taken.
             summaries = DataIngestion.summarize(REPOSITORY[], table.table; table.schema)
-            Result(; report, visualization, summaries, graph)
+            Result(; report, visualization, summaries, graph, run_id)
         catch exception
             exception isa Exception || rethrow()
             # Logged, unlike the probe's: this one was asked for deliberately, and an operator wants
@@ -233,6 +303,7 @@ function get_thunk(rp::RunPipeline)
             throw(DashiBase.StructuredException(to_config(failure)))
         end
     end
+    return ProbedThunk(run, probe)
 end
 
 @kwarg struct ExportData <: ValidatedCallable

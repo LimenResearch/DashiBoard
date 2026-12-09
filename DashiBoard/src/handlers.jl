@@ -326,7 +326,14 @@ function load_files(spec::AbstractDict)
     files = FilesConfig(spec)
     table = TableConfig(table = "source", id_var = ID_VAR[])
     foreach(resolve_in_data_dir, files.files)
-    return LoadFiles(; files, table) |> get_thunk
+    return LoadFiles(; files, table, run_id = get(spec, "run_id", nothing)) |> get_thunk
+end
+
+function load_source(spec::AbstractDict)
+    # Refused before anything runs, so the probe says it too: without a store, only files load.
+    isnothing(STORE[]) && throw(ArgumentError("a source was named, but no store is set"))
+    table = TableConfig(table = "source", id_var = ID_VAR[])
+    return LoadSource(; source = spec["source"], table, run_id = get(spec, "run_id", nothing)) |> get_thunk
 end
 
 """
@@ -692,15 +699,30 @@ address the offending control rather than print a sentence above it.
 function execute_pipeline(spec::AbstractDict; train::Bool)
     src, dst = TableConfig(table = "source", id_var = ID_VAR[]), TableConfig(table = "selection", id_var = ID_VAR[])
     filters = Filter.(get(spec, "filters", []))
-    select_thunk = SelectData(source = src, destination = dst, selection = SelectionConfig(; filters)) |>
-        get_thunk
-    pipeline_thunk = RunPipeline(table = dst, proxy = src, pipeline = PipelineConfig(spec), train = train) |>
-        get_thunk
+    run_id, from_id = get(spec, "run_id", nothing), get(spec, "from_id", nothing)
+    destination = get(spec, "destination", nothing)
+    selection = SelectionConfig(; filters)
+    run = RunPipeline(; table = dst, proxy = src, pipeline = PipelineConfig(spec), train, run_id, from_id, destination)
+    pipeline_thunk = get_thunk(run)
     probe = DashiBase.probe(pipeline_thunk)
     return ProbedThunk(probe) do
-        select_thunk()
-        SELECT_CALLBACK[]()
-        pipeline_thunk()
+        # Issued only when the run starts: the probe builds this request on every edit.
+        id = isnothing(run_id) ? issue_run_id(REGISTRY[]) : run_id
+        select = SelectData(source = src, destination = dst, selection = selection, run_id = id)
+        get_thunk(select)()
+        result = pipeline_thunk(id)
+        # Logged here, where the selection, the document, what it outputs and the result are all at
+        # hand: together they are the run's record.
+        try
+            train && log_train(REGISTRY[], id, run)
+            log_eval(REGISTRY[], id, select, run, probe, result)
+        catch exception
+            exception isa Exception || rethrow()
+            # Its own kind: the run itself succeeded, and only keeping its record failed.
+            @error "run $(id) succeeded, but the registry could not record it" exception = (exception, catch_backtrace())
+            throw_failure(:record, exception)
+        end
+        return result
     end
 end
 

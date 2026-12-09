@@ -1,5 +1,6 @@
 function get_handlers(
-        workspace::AbstractString;
+        workspace::AbstractString,
+        repository::Repository = default_repository(workspace);
         data_dir::AbstractString = mkpath(abspath(workspace, "data")),
         pipeline_dir::AbstractString = mkpath(abspath(workspace, "pipeline")),
         filter_dir::AbstractString = mkpath(abspath(workspace, "filter")),
@@ -40,6 +41,7 @@ function get_handlers(
         Pipelines.MODEL_DIR => model_dir,
         Pipelines.TRAINING_DIR => training_dir,
         DataIngestion.DATA_DIR => data_dir,
+        REPOSITORY => repository,
         WORKSPACE => workspace,
         PIPELINE_DIR => pipeline_dir,
         FILTER_DIR => filter_dir,
@@ -47,13 +49,12 @@ function get_handlers(
         EXTENSION_OF => extension_of,
     )
 
-    return handlers, stream_handlers, DashiBase.probe_handlers(handlers), scope
+    return handlers, stream_handlers, scope
 end
 
 function launch(
         handlers::AbstractDict,
-        stream_handlers::AbstractDict,
-        probe_handlers::AbstractDict;
+        stream_handlers::AbstractDict;
         scope = (),
         host::AbstractString = "127.0.0.1",
         port::Integer = 8080,
@@ -65,6 +66,7 @@ function launch(
         HTTP.streamhandler(cors405)
     )
 
+    probe_handlers = DashiBase.probe_handlers(handlers)
     scope_dict = Dict{ScopedValue, Any}(scope)
     HTTP.register!(router, "POST", "/rpc", JSONHandler(handlers, scope_dict))
     HTTP.register!(router, "POST", "/rpc-probe", JSONHandler(probe_handlers, scope_dict))
@@ -97,7 +99,8 @@ deployment's layout and `dashiboard.toml` turn into these keywords. `extensions`
 `extension_of` are the extensions loaded and what each registered, for a download to name them.
 """
 function launch(
-        workspace::AbstractString;
+        workspace::AbstractString,
+        repository::Repository = default_repository(workspace);
         host::AbstractString = "127.0.0.1",
         port::Integer = 8080,
         async::Bool = false,
@@ -111,13 +114,13 @@ function launch(
         extension_of::AbstractDict = Dict{String, String}()
     )
 
-    handlers, stream_handlers, probe_handlers, scope = get_handlers(
-        workspace;
+    handlers, stream_handlers, scope = get_handlers(
+        workspace, repository;
         data_dir, pipeline_dir, filter_dir, model_dir, training_dir,
         parser, extensions, extension_of,
     )
 
-    return launch(handlers, stream_handlers, probe_handlers; scope, host, port, async)
+    return launch(handlers, stream_handlers; scope, host, port, async)
 end
 
 """

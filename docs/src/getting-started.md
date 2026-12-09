@@ -76,12 +76,6 @@ Folder structure:
 └── data/ pipeline/ filter/ model/ training/
 ```
 
-### Cache directory
-
-The server keeps a DuckDB cache, and DuckDB allows one writer per database. To run a second
-server (or the test suite) while one is already up, give it its own cache with
-`DASHIBOARD_CACHE=/tmp/dashi-cache-2`.
-
 ## Launching the frontend
 
 Open a terminal in the `dashiboard-ui` folder.
@@ -148,6 +142,5 @@ tail -f /tmp/dashi.log
 # UI, from dashiboard-ui/
 pnpm exec vitest run --reporter=dot && pnpm exec tsc --noEmit && pnpm run lint && pnpm run build
 
-# Julia, from the repository root — its own cache, so a running server does not block it
-DASHIBOARD_CACHE=/tmp/dashi-test julia --project=DashiBoard/test DashiBoard/test/runtests.jl
+julia --project=DashiBoard/test DashiBoard/test/runtests.jl
 ```

@@ -5,15 +5,13 @@ public launch, default_parser
 # What a deployment's install and `serve.jl` call.
 public init_workspace, provenance, install_deployment, serve_deployment
 
-using Base: Fix1
+using Base: Fix1, Fix2
 
 using Base.ScopedValues: ScopedValue
 
 using HTTP: HTTP, startread, startwrite, closeread
 
 using Logging: Logging, AbstractLogger, with_logger, current_logger
-
-using Scratch: @get_scratch!
 
 using StructUtils: @kwarg
 
@@ -40,7 +38,8 @@ using FunSQL:
     Desc,
     Fun
 
-using DashiBase: @constructible, to_config, StringDict, Maybe, ProbedThunk, DashiBase
+using DashiBase: @constructible, to_config, map_into, StringDict, Maybe, ProbedThunk, DashiBase
+using QueueManager: QueueManager, AbstractJobQueue, queue_job!, start_worker
 using DuckDBUtils: Repository, export_table, to_nrow, colnames, DuckDBUtils
 
 using DataIngestion: data_path, Filter, VariableSummary, DataIngestion
@@ -52,9 +51,7 @@ using StreamlinerCore: StreamlinerCore
 # load the PipelinesMakie extension
 import AlgebraOfGraphics, CairoMakie
 
-const cache_directory() = @get_scratch!("cache")
-
-const REPOSITORY = Ref{Repository}()
+const REPOSITORY = ScopedValue{Repository}()
 
 const ID_VAR = ScopedValue("_id")
 
@@ -76,21 +73,11 @@ const EXTENSIONS = ScopedValue(Dict{String, ExtensionConfig}())
 const EXTENSION_OF = ScopedValue(Dict{String, String}())
 
 include("workspace.jl")
+include("start_worker.jl")
 include("interface.jl")
 include("handlers.jl")
 include("bundle.jl")
 include("middleware.jl")
 include("launch.jl")
-
-function __init__()
-    # DuckDB is single-writer, and the scratchspace path is fixed per package — so every
-    # DashiBoard process contends for one file, and the test suite is just another process:
-    # running it while a server is up fails at load with "Conflicting lock is held".
-    # `DASHIBOARD_CACHE` lets a caller opt out; the default is unchanged.
-    cache = get(ENV, "DASHIBOARD_CACHE", cache_directory())
-    mkpath(cache)
-    REPOSITORY[] = Repository(joinpath(cache, "db.duckdb"))
-    return
-end
 
 end

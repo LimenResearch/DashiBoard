@@ -21,9 +21,14 @@ end
     training::String = "training"
 end
 
+@kwarg struct RepositoryConfig
+    path::String = "db.duckdb"
+end
+
 @kwarg struct WorkspaceConfig
     extensions::Dict{String, ExtensionConfig} = Dict{String, ExtensionConfig}()
     directories::DirectoriesConfig = DirectoriesConfig()
+    repository::RepositoryConfig = RepositoryConfig()
     server::ServerConfig = ServerConfig()
 end
 
@@ -93,15 +98,21 @@ function provenance(modules::AbstractVector)
     return table
 end
 
+function default_repository(workspace::AbstractString, config::RepositoryConfig = RepositoryConfig())
+    repository_path::String = abspath(workspace, config.path)
+    mkpath(dirname(repository_path))
+    return Repository(repository_path)
+end
+
 function get_handlers(m::Module, workspace::AbstractString, config::WorkspaceConfig = read_workspace_file(workspace))
-    (; directories, extensions) = config
+    (; directories, repository, extensions) = config
 
     # note: ensure we support S3 buckets, both here and in `get_handlers` and `launch` defaults
-    data_dir::AbstractString = abspath(workspace, directories.data)
-    pipeline_dir::AbstractString = abspath(workspace, directories.pipeline)
-    filter_dir::AbstractString = abspath(workspace, directories.filter)
-    model_dir::AbstractString = abspath(workspace, directories.model)
-    training_dir::AbstractString = abspath(workspace, directories.training)
+    data_dir::String = abspath(workspace, directories.data)
+    pipeline_dir::String = abspath(workspace, directories.pipeline)
+    filter_dir::String = abspath(workspace, directories.filter)
+    model_dir::String = abspath(workspace, directories.model)
+    training_dir::String = abspath(workspace, directories.training)
 
     plugin_modules = Module[getglobal(m, Symbol(ext)) for (ext, cfg) in pairs(extensions) if cfg.is_plugin]
     plugins = Parser[plugin_module.DEFAULT_PARSER for plugin_module in plugin_modules]
@@ -109,7 +120,7 @@ function get_handlers(m::Module, workspace::AbstractString, config::WorkspaceCon
     extension_of = provenance(plugin_modules)
 
     return get_handlers(
-        abspath(workspace);
+        abspath(workspace), default_repository(workspace, config.repository);
         data_dir, pipeline_dir, filter_dir, model_dir, training_dir,
         parser, extensions, extension_of
     )
@@ -120,7 +131,7 @@ function launch(
         async::Bool = false
     )
 
-    handlers, stream_handlers, probe_handlers, scope = get_handlers(m, workspace, config)
+    handlers, stream_handlers, scope = get_handlers(m, workspace, config)
     (; host, port) = config.server
-    return launch(handlers, stream_handlers, probe_handlers; scope, host, port, async)
+    return launch(handlers, stream_handlers; scope, host, port, async)
 end

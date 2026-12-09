@@ -14,7 +14,7 @@ abstract type AbstractJobQueue end
 
 Enqueue `job` so that a worker running [`start_worker`](@ref) on `queue` can pick it up.
 """
-function queue_job! end
+queue_job!(queue::AbstractJobQueue, job) = put!(job_channel(queue), job)
 
 """
     job_channel(queue::AbstractJobQueue)

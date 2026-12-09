@@ -15,8 +15,6 @@ end
 
 ChannelJobQueue(size = Inf) = ChannelJobQueue(Channel(size), Channel(size))
 
-queue_job!(queue::ChannelJobQueue, job) = put!(queue.jobs, job)
-
 job_channel(queue::ChannelJobQueue) = queue.jobs
 
 notification_channel(queue::ChannelJobQueue) = queue.notifications

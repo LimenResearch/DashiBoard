@@ -98,6 +98,12 @@ function provenance(modules::AbstractVector)
     return table
 end
 
+function default_repository(workspace::AbstractString, config::RepositoryConfig = RepositoryConfig())
+    repository_path::String = abspath(workspace, config.path)
+    mkpath(dirname(repository_path))
+    return Repository(repository_path)
+end
+
 function get_handlers(m::Module, workspace::AbstractString, config::WorkspaceConfig = read_workspace_file(workspace))
     (; directories, repository, extensions) = config
 
@@ -109,15 +115,13 @@ function get_handlers(m::Module, workspace::AbstractString, config::WorkspaceCon
     training_dir::String = abspath(workspace, directories.training)
     repository_path::String = abspath(workspace, repository.path)
 
-    r = Repository(repository_path)
-
     plugin_modules = Module[getglobal(m, Symbol(ext)) for (ext, cfg) in pairs(extensions) if cfg.is_plugin]
     plugins = Parser[plugin_module.DEFAULT_PARSER for plugin_module in plugin_modules]
     parser = default_parser(; plugins)
     extension_of = provenance(plugin_modules)
 
     return get_handlers(
-        abspath(workspace), r;
+        abspath(workspace), default_repository(workspace, config);
         data_dir, pipeline_dir, filter_dir, model_dir, training_dir,
         parser, extensions, extension_of
     )

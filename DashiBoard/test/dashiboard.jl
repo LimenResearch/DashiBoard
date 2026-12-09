@@ -138,14 +138,14 @@ mktempdir() do ws
 
     pipeline_config = JSON.parsefile(joinpath(@__DIR__, "static", "pipeline.json"))
 
-    repo = Repository()
-    DataIngestion.load_files(repo, [abspath(data_dir, "pollution.csv")])
+    _repository = Repository()
+    DataIngestion.load_files(_repository, [abspath(data_dir, "pollution.csv")])
 
     filters = DataIngestion.Filter.(pipeline_config["filters"])
-    DataIngestion.select(repo, filters)
+    DataIngestion.select(_repository, filters)
 
     cards = Pipelines.Card.(pipeline_config["cards"])
-    Pipelines.train_evaljoin!(repo, Pipelines.Node.(cards), "selection", "No")
+    Pipelines.train_evaljoin!(_repository, Pipelines.Node.(cards), "selection", "No")
 
     static_directory = joinpath(@__DIR__, "..", "..", "static")
     model_dir = joinpath(static_directory, "model")
@@ -165,6 +165,8 @@ mktempdir() do ws
         model_dir,
         training_dir
     )
+
+    repository = Dict(scope)[DashiBoard.REPOSITORY] # repository in scope is the one in use
 
     probe_handlers = DashiBase.probe_handlers(handlers)
 
@@ -435,7 +437,7 @@ mktempdir() do ws
                     "funnel" => Dict("order_by" => [Dict("cols" => "No")], "inputs" => [Dict("cols" => "TEMP")], "targets" => [Dict("cols" => "PRES")]),
                 )
             )
-            cols = DataIngestion.summarize(repo, "selection")
+            cols = DataIngestion.summarize(_repository, "selection")
             names = String[c.name for c in cols]
             built(model) = @with(
                 Pipelines.MODEL_DIR => dir, Pipelines.TRAINING_DIR => training_dir,
@@ -460,12 +462,12 @@ mktempdir() do ws
                 Pipelines.PARSER => boom_parser, Pipelines.MODEL_DIR => dir, Pipelines.TRAINING_DIR => training_dir,
                 Pipelines.Pipeline([merge(fit("boom"), Dict("card" => merge(fit("boom")["card"], Dict("model" => Dict("type" => "boom")))))], Dict{String, Any}(), names)
             )
-            @test isempty(@with(Pipelines.PARSER => boom_parser, DashiBoard.model_issues(repo, boom, "selection")))
+            @test isempty(@with(Pipelines.PARSER => boom_parser, DashiBoard.model_issues(_repository, boom, "selection")))
 
-            issue = only(DashiBoard.model_issues(repo, built("conv"), "selection"))
+            issue = only(DashiBoard.model_issues(_repository, built("conv"), "selection"))
             @test issue.pointer == "/nodes/0/card/model"
             @test issue.reason == "model" && issue.severity == "error"
-            @test isempty(DashiBoard.model_issues(repo, built("dense"), "selection"))
+            @test isempty(DashiBoard.model_issues(_repository, built("dense"), "selection"))
         end
     end
 
@@ -560,8 +562,7 @@ mktempdir() do ws
         headers = resp["result"]
         tbl = JSON.parse(bytes)
 
-        r = Dict(scope)[DashiBoard.REPOSITORY] # the repo being used is the one in the scope
-        df = DBInterface.execute(DataFrame, r, "FROM selection")
+        df = DBInterface.execute(DataFrame, repository, "FROM selection")
         @test tbl["length"] == nrow(df)
         @test [row["No"] for row in tbl["values"]] == df.No[11:60]
         @test headers == Dict(
@@ -573,7 +574,7 @@ mktempdir() do ws
         # emits bare `NaN`/`Infinity`, which a browser's JSON.parse rejects.
         # Julia's parser accepts those tokens, so this asserts on the text.
         DBInterface.execute(
-            Returns(nothing),r,
+            Returns(nothing), repository,
             """
             CREATE OR REPLACE TABLE selection AS
                 SELECT 'inf'::DOUBLE AS invalid, 'NaN'::DOUBLE AS bad, 2.5 AS good, 'x' AS s;
@@ -1017,7 +1018,7 @@ mktempdir() do ws
             p = Int(Sockets.getsockname(s)[2]); close(s); p
         end
         url = "http://127.0.0.1:$(port)/"
-        server = DashiBoard.launch(data_dir; port, async = true, model_dir, training_dir)
+        server = DashiBoard.launch(data_dir, repository; port, async = true, model_dir, training_dir)
         rpc(endpoint, method, params) = HTTP.post(
             url * endpoint; status_exception = false,
             body = JSON.json((; jsonrpc = "2.0", id = 1, method, params)),

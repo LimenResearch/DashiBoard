@@ -1,6 +1,6 @@
 function get_handlers(
         workspace::AbstractString,
-        repository::Repository = Repository(abspath(workspace, "db.duckdb"));
+        repository::Repository = default_repository(workspace);
         data_dir::AbstractString = mkpath(abspath(workspace, "data")),
         pipeline_dir::AbstractString = mkpath(abspath(workspace, "pipeline")),
         filter_dir::AbstractString = mkpath(abspath(workspace, "filter")),
@@ -100,7 +100,7 @@ deployment's layout and `dashiboard.toml` turn into these keywords. `extensions`
 """
 function launch(
         workspace::AbstractString,
-        repository::Repository = Repository(abspath(workspace, "db.duckdb"));
+        repository::Repository = default_repository(workspace);
         host::AbstractString = "127.0.0.1",
         port::Integer = 8080,
         async::Bool = false,

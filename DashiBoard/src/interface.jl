@@ -69,13 +69,11 @@ end
     source::TableConfig
     destination::TableConfig
     selection::SelectionConfig
-    run_id::Maybe{Int64} = nothing
 end
 
 @constructible SelectData
 
-function (select::SelectData)()
-    (; source, destination, selection, run_id) = select
+function ((; source, destination, selection)::SelectData)()
     (; table, schema) = destination
     virtual = true
     # work-around in case source and destination belong to different schemas
@@ -90,8 +88,6 @@ function (select::SelectData)()
             REPOSITORY[], selection.filters, src => table; schema, transform
         )
     end
-    log_select(REGISTRY[], run_id, select)
-    RunCallback(SELECT_CALLBACK[], run_id)()
     return
 end
 
@@ -108,7 +104,7 @@ end
         visualization::String
         graph::String
         report::Vector{StringDict}
-        run_id::Union{Int64, Nothing}
+        run_id::Maybe{Int64}
     end
 
 Structure to encode outcome of training or evaluation run. `run_id` is the run's id, for a later
@@ -124,15 +120,19 @@ end
 
 @constructible Result
 
+"""
+    RunPipeline(; table, proxy = table, pipeline, train, from_id = nothing, destination = nothing)
+
+A run of `pipeline` over `table`. `from_id` names the run whose weights this one starts from,
+evaluated as trained there or trained further. `destination` is where a registry exports the
+run's outputs, passed to it unread.
+"""
 @kwarg struct RunPipeline
     table::TableConfig
     proxy::TableConfig = table
     pipeline::PipelineConfig
     train::Bool
-    run_id::Maybe{Int64} = nothing
-    # The run whose weights this one starts from: evaluated as trained there, or trained further.
     from_id::Maybe{Int64} = nothing
-    # Where a registry exports the run's outputs; passed to it unread.
     destination::Maybe{StringDict} = nothing
 end
 
@@ -253,24 +253,20 @@ function get_thunk(rp::RunPipeline)
         throw(DashiBase.StructuredException(to_config(failure)))
     end
 
-    # Called with the id the caller issued for the whole run (`execute_pipeline`), or on its own.
-    function run(run_id = rp.run_id)
-        train_callback, eval_callback = RunCallback(TRAIN_CALLBACK[], run_id), RunCallback(EVAL_CALLBACK[], run_id)
+    # `run_id` is the id the run is kept under: `nothing` keeps no weights.
+    return ProbedThunk(probe) do run_id
         return try
             isnothing(rp.from_id) || load_weights!(STORE[], rp.from_id, pipeline.nodes)
+            train_callback, eval_callback = RunCallback(TRAIN_CALLBACK[], run_id), RunCallback(EVAL_CALLBACK[], run_id)
             if train
                 Pipelines.train_evaljoin!(
                     REPOSITORY[], pipeline, table.table, table.id_var;
                     train_callback, eval_callback, table.schema
                 )
                 # After evaluation, not per node as each trains: evaluating replaces a node's state.
-                # A run with no id could never be named again, so there is nothing to keep it under.
                 isnothing(run_id) || save_weights(STORE[], run_id, pipeline.nodes)
             else
-                Pipelines.evaljoin(
-                    REPOSITORY[], pipeline, table.table, table.id_var;
-                    eval_callback, table.schema
-                )
+                Pipelines.evaljoin(REPOSITORY[], pipeline, table.table, table.id_var; eval_callback, table.schema)
             end
             # FIXME: this signature should include table, schema and id_var
             report = Pipelines.report(REPOSITORY[], pipeline.nodes)
@@ -290,7 +286,6 @@ function get_thunk(rp::RunPipeline)
             throw(DashiBase.StructuredException(to_config(failure)))
         end
     end
-    return ProbedThunk(run, probe)
 end
 
 @kwarg struct ExportData <: ValidatedCallable

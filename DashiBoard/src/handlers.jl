@@ -700,31 +700,42 @@ address the offending control rather than print a sentence above it.
 function execute_pipeline(spec::AbstractDict; train::Bool)
     src, dst = TableConfig(table = "source", id_var = ID_VAR[]), TableConfig(table = "selection", id_var = ID_VAR[])
     filters = Filter.(get(spec, "filters", []))
-    run_id, from_id = get(spec, "run_id", nothing), get(spec, "from_id", nothing)
-    destination = get(spec, "destination", nothing)
-    selection = SelectionConfig(; filters)
-    run = RunPipeline(; table = dst, proxy = src, pipeline = PipelineConfig(spec), train, run_id, from_id, destination)
-    pipeline_thunk = get_thunk(run)
+    select = SelectData(source = src, destination = dst, selection = SelectionConfig(; filters))
+    run = RunPipeline(;
+        table = dst, proxy = src, pipeline = PipelineConfig(spec), train,
+        from_id = get(spec, "from_id", nothing), destination = get(spec, "destination", nothing),
+    )
+    select_thunk, pipeline_thunk = get_thunk(select), get_thunk(run)
     probe = DashiBase.probe(pipeline_thunk)
+    requested = get(spec, "run_id", nothing)
     return ProbedThunk(probe) do
         # Issued only when the run starts: the probe builds this request on every edit.
-        id = isnothing(run_id) ? issue_run_id(REGISTRY[]) : run_id
-        select = SelectData(source = src, destination = dst, selection = selection, run_id = id)
-        get_thunk(select)()
-        result = pipeline_thunk(id)
-        # Logged here, where the selection, the document, what it outputs and the result are all at
-        # hand: together they are the run's record.
-        try
-            train && log_train(REGISTRY[], id, run)
-            log_eval(REGISTRY[], id, select, run, probe, result)
-        catch exception
-            exception isa Exception || rethrow()
-            # Its own kind: the run itself succeeded, and only keeping its record failed.
-            @error "run $(id) succeeded, but the registry could not record it" exception = (exception, catch_backtrace())
-            throw_failure(:record, exception)
-        end
+        run_id = isnothing(requested) ? issue_run_id(REGISTRY[]) : requested
+        select_thunk()
+        log_select(REGISTRY[], run_id, select)
+        RunCallback(SELECT_CALLBACK[], run_id)()
+        result = pipeline_thunk(run_id)
+        record_run(REGISTRY[], run_id, select, run, probe, result)
         return result
     end
+end
+
+"""
+    record_run(registry, run_id, select::SelectData, run::RunPipeline, probe, result::Result)
+
+Record a finished run: `log_train` if it trained, then `log_eval`. The run itself succeeded, so a
+failure here answers as its own kind, `record`.
+"""
+function record_run(registry, run_id, select::SelectData, run::RunPipeline, probe, result::Result)
+    try
+        run.train && log_train(registry, run_id, run)
+        log_eval(registry, run_id, select, run, probe, result)
+    catch exception
+        exception isa Exception || rethrow()
+        @error "run $(run_id) succeeded, but the registry could not record it" exception = (exception, catch_backtrace())
+        throw_failure(:record, exception)
+    end
+    return
 end
 
 evaluate_pipeline(spec::AbstractDict) = execute_pipeline(spec; train = false)

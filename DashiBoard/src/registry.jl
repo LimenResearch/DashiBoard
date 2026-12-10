@@ -17,20 +17,18 @@ const REGISTRY = ScopedValue{Maybe{AbstractRegistry}}(nothing)
 """
     issue_run_id(registry::AbstractRegistry) -> Int64
 
-The id of a run the caller did not name, issued when the run starts. `nothing` without a registry.
+The id of a run, issued when it starts: the registry is the only issuer, so no two runs share one.
+`nothing` without a registry.
 """
 function issue_run_id end
 
 issue_run_id(::Nothing) = nothing
 
 """
-    log_load(
-        registry::AbstractRegistry, run_id::Maybe{Int64},
-        load::Union{LoadFiles, LoadSource}, summaries::Vector{VariableSummary}
-    )
+    log_load(registry::AbstractRegistry, load::Union{LoadFiles, LoadSource}, summaries::Vector{VariableSummary})
 
-Record that `load.table` was loaded. A load names a run only if the caller sent one: several runs
-follow one load. Without a registry, nothing is recorded.
+Record that `load.table` was loaded. A load belongs to no run: several runs follow one load.
+Without a registry, nothing is recorded.
 """
 function log_load end
 

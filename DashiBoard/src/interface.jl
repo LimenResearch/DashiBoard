@@ -19,17 +19,15 @@ end
 
 @constructible TableConfig
 
-# `run_id` names the run a registry (`registry.jl`) records the load under, if the caller sent one.
 @kwarg struct LoadFiles <: ValidatedCallable
     files::FilesConfig
     table::TableConfig
-    run_id::Maybe{Int64} = nothing
 end
 
 @constructible LoadFiles
 
 """
-    LoadSource(; source::StringDict, table::TableConfig, run_id = nothing)
+    LoadSource(; source::StringDict, table::TableConfig)
 
 A load from a source only the store can read, an external database table say. DashiBoard passes
 `source` to the store without reading it, and the table comes out as a file load's would.
@@ -37,7 +35,6 @@ A load from a source only the store can read, an external database table say. Da
 @kwarg struct LoadSource <: ValidatedCallable
     source::StringDict
     table::TableConfig
-    run_id::Maybe{Int64} = nothing
 end
 
 @constructible LoadSource
@@ -50,11 +47,11 @@ fill_table!((; source, table)::LoadSource) =
     load_data!(STORE[], REPOSITORY[], source, table.table; table.schema, row_number = table.id_var)
 
 function (load::Union{LoadFiles, LoadSource})()
-    (; table, run_id) = load
+    (; table) = load
     fill_table!(load)
     summaries = DataIngestion.summarize(REPOSITORY[], table.table; table.schema)
-    log_load(REGISTRY[], run_id, load, summaries)
-    RunCallback(LOAD_CALLBACK[], run_id)()
+    log_load(REGISTRY[], load, summaries)
+    RunCallback(LOAD_CALLBACK[], nothing)()
     return summaries
 end
 
@@ -107,8 +104,8 @@ end
         run_id::Maybe{Int64}
     end
 
-Structure to encode outcome of training or evaluation run. `run_id` is the run's id, for a later
-run to name as `from_id`; `nothing` when neither the caller nor a registry gave one.
+Structure to encode outcome of training or evaluation run. `run_id` is the id the registry issued, for a
+later run to name as `from_id`; `nothing` without a registry.
 """
 @kwarg struct Result
     report::Vector{StringDict}

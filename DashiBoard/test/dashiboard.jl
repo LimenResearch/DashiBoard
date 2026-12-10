@@ -138,7 +138,7 @@ mutable struct Recorder <: DashiBoard.AbstractRegistry
     fail::Bool
 end
 DashiBoard.issue_run_id(r::Recorder) = r.issued += 1
-DashiBoard.log_load(r::Recorder, id, args...) = push!(r.log, (:load, id))
+DashiBoard.log_load(r::Recorder, args...) = push!(r.log, (:load,))
 DashiBoard.log_select(r::Recorder, id, args...) = push!(r.log, (:select, id))
 DashiBoard.log_train(r::Recorder, id, args...) = push!(r.log, (:train, id))
 function DashiBoard.log_eval(r::Recorder, id, args...)
@@ -1158,8 +1158,8 @@ mktempdir() do ws
     @testset "a run is recorded under one id" begin
         @test haskey(loaded_files, "result")
         @test resp["result"]["run_id"] == 1
-        # One id for the whole run, issued when it ran; a load carries none unless sent one.
-        @test registry.log == [(:load, nothing), (:select, 1), (:train, 1), (:eval, 1)]
+        # One id for the whole run, issued when it ran; a load belongs to no run.
+        @test registry.log == [(:load,), (:select, 1), (:train, 1), (:eval, 1)]
     end
 
     @testset "callbacks follow the run" begin

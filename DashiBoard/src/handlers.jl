@@ -326,7 +326,7 @@ function load_files(spec::AbstractDict)
     files = FilesConfig(spec)
     table = TableConfig(table = "source", id_var = ID_VAR[])
     foreach(resolve_in_data_dir, files.files)
-    return LoadFiles(; files, table, run_id = get(spec, "run_id", nothing)) |> get_thunk
+    return LoadFiles(; files, table) |> get_thunk
 end
 
 function load_source(spec::AbstractDict)
@@ -334,7 +334,7 @@ function load_source(spec::AbstractDict)
     isnothing(STORE[]) && throw(ArgumentError("a source was named, but no store is set"))
     source = spec["source"]
     table = TableConfig(table = "source", id_var = ID_VAR[])
-    return LoadSource(; source, table, run_id = get(spec, "run_id", nothing)) |> get_thunk
+    return LoadSource(; source, table) |> get_thunk
 end
 
 """
@@ -724,10 +724,9 @@ function execute_pipeline(spec::AbstractDict; train::Bool)
     )
     select_thunk, pipeline_thunk = get_thunk(select), get_thunk(run)
     probe = DashiBase.probe(pipeline_thunk)
-    requested = get(spec, "run_id", nothing)
     return ProbedThunk(probe) do
         # Issued only when the run starts: the probe builds this request on every edit.
-        run_id = isnothing(requested) ? issue_run_id(REGISTRY[]) : requested
+        run_id = issue_run_id(REGISTRY[])
         select_thunk()
         log_select(REGISTRY[], run_id, select)
         RunCallback(SELECT_CALLBACK[], run_id)()

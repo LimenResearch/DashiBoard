@@ -332,8 +332,9 @@ end
 function load_source(spec::AbstractDict)
     # Refused before anything runs, so the probe says it too: without a store, only files load.
     isnothing(STORE[]) && throw(ArgumentError("a source was named, but no store is set"))
+    source = spec["source"]
     table = TableConfig(table = "source", id_var = ID_VAR[])
-    return LoadSource(; source = spec["source"], table, run_id = get(spec, "run_id", nothing)) |> get_thunk
+    return LoadSource(; source, table, run_id = get(spec, "run_id", nothing)) |> get_thunk
 end
 
 """

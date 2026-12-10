@@ -19,7 +19,7 @@ end
 
 @constructible TableConfig
 
-# `run_id`, on the three requests, names the run a registry (`registry.jl`) records the step under.
+# `run_id` names the run a registry (`registry.jl`) records the load under, if the caller sent one.
 @kwarg struct LoadFiles <: ValidatedCallable
     files::FilesConfig
     table::TableConfig
@@ -28,18 +28,12 @@ end
 
 @constructible LoadFiles
 
-function (load::LoadFiles)()
-    (; files, table, run_id) = load
-    paths = data_path.(files.files)
-    DataIngestion.load_files(REPOSITORY[], paths, table.table; table.schema, row_number = table.id_var)
-    summaries = DataIngestion.summarize(REPOSITORY[], table.table; table.schema)
-    log_load(REGISTRY[], run_id, load, summaries)
-    RunCallback(LOAD_CALLBACK[], run_id)()
-    return summaries
-end
+"""
+    LoadSource(; source::StringDict, table::TableConfig, run_id = nothing)
 
-# A load from a source only the store can read (an external database table, say): DashiBoard passes
-# `source` through without looking at it, and the table comes out as a file load's would.
+A load from a source only the store can read, an external database table say. DashiBoard passes
+`source` to the store without reading it, and the table comes out as a file load's would.
+"""
 @kwarg struct LoadSource <: ValidatedCallable
     source::StringDict
     table::TableConfig
@@ -48,9 +42,16 @@ end
 
 @constructible LoadSource
 
-function (load::LoadSource)()
-    (; source, table, run_id) = load
+fill_table!((; files, table)::LoadFiles) = DataIngestion.load_files(
+    REPOSITORY[], data_path.(files.files), table.table; table.schema, row_number = table.id_var
+)
+
+fill_table!((; source, table)::LoadSource) =
     load_data!(STORE[], REPOSITORY[], source, table.table; table.schema, row_number = table.id_var)
+
+function (load::Union{LoadFiles, LoadSource})()
+    (; table, run_id) = load
+    fill_table!(load)
     summaries = DataIngestion.summarize(REPOSITORY[], table.table; table.schema)
     log_load(REGISTRY[], run_id, load, summaries)
     RunCallback(LOAD_CALLBACK[], run_id)()

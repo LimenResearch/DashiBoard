@@ -112,12 +112,15 @@ end
     @test_throws Exception DashiBoard.get_thunk(DashiBoard.LoadFiles, Dict("files" => Dict("files" => String[])))
 end
 
-# Test doubles for a plugin's store and registry, kept in memory ("store, registry and callbacks").
+# A plugin's store and registry, kept in memory.
 struct MemoryStore <: DashiBoard.AbstractStore
-    weights::Dict{Tuple{Int64, Int}, Any}
+    weights::Dict{Tuple{Int64, Int64}, Any}
 end
-DashiBoard.save_weights(s::MemoryStore, id, nodes) =
-    foreach(((i, n),) -> s.weights[(id, i)] = (Pipelines.get_model(n), Pipelines.get_state(n)), enumerate(nodes))
+function DashiBoard.save_weights(s::MemoryStore, id, nodes)
+    for (i, n) in enumerate(nodes)
+        s.weights[(id, i)] = (Pipelines.get_model(n), Pipelines.get_state(n))
+    end
+end
 function DashiBoard.load_weights!(s::MemoryStore, id, nodes)
     for (i, n) in enumerate(nodes)
         model, state = s.weights[(id, i)]
@@ -142,7 +145,6 @@ function DashiBoard.log_eval(r::Recorder, id, args...)
     r.fail && error("the registry is down")
     push!(r.log, (:eval, id))
 end
-
 
 mktempdir() do ws
     pipeline_dir = joinpath(ws, "pipeline") |> mkdir
@@ -1085,8 +1087,8 @@ mktempdir() do ws
     end
 
     # With a layout, a file is offered for what its folder says it is, as long as its content
-    # agrees; one whose content says otherwise is reported, not offered. Last: it loads a table
-    # of its own over the one every testset above reads.
+    # agrees; one whose content says otherwise is reported, not offered. It loads a table of its
+    # own over the one the testsets above read.
     @testset "files by folder" begin
         mktempdir() do ws
             for d in ("data", "pipeline/sub", "filter")
@@ -1135,51 +1137,60 @@ mktempdir() do ws
     end
 
     # What a plugin sees: a store keeping weights between requests, a registry recording each step
-    # under the run's id, and callback lists following the run. The store and registry are the
-    # doubles defined at the top; ExperimentTracking's tests drive the real ones. After "files by folder", for the same
-    # reason: it loads a table of its own.
-    @testset "store, registry and callbacks" begin
-        trained = Channel{Any}(Inf)
-        callbacks = DashiBoard.Callbacks(train = [(id, node) -> put!(trained, (:a, id)), (id, node) -> put!(trained, (:b, id))])
-        store, registry = MemoryStore(Dict()), Recorder(0, [], false)
-        _handlers, _, _probes, _scope = DashiBoard.get_handlers(ws; data_dir, store, registry, callbacks)
-        spost, sprobe = caller(_handlers, _scope), caller(_probes, _scope)
+    # under the run's id, and callback lists following the run. Last, as it loads tables of its own.
+    trained = Channel{Any}(Inf)
+    callbacks = DashiBoard.Callbacks(train = [(id, node) -> put!(trained, (:a, id)), (id, node) -> put!(trained, (:b, id))])
+    store, registry = MemoryStore(Dict()), Recorder(0, [], false)
+    _handlers, _, _probes, _scope = DashiBoard.get_handlers(ws; data_dir, store, registry, callbacks)
+    spost, sprobe = caller(_handlers, _scope), caller(_probes, _scope)
 
-        write(joinpath(data_dir, "store.csv"), "x\n" * join(1:10, "\n") * "\n")
-        upto(n) = Dict(
-            "filters" => [Dict("type" => "interval", "colname" => "x", "interval" => Dict("min" => 1, "max" => n))],
-            "nodes" => [Dict("id" => "r", "card" => Dict("type" => "rescale", "method" => Dict("type" => "zscore"), "inputs" => [Dict("cols" => "x")]))],
-            "groups" => Dict(),
-        )
-        rescaled() = DBInterface.execute(DataFrame, DashiBoard.REPOSITORY[], "SELECT x, x_rescaled FROM selection ORDER BY x")
+    write(joinpath(data_dir, "store.csv"), "x\n" * join(1:10, "\n") * "\n")
+    upto(n) = Dict(
+        "filters" => [Dict("type" => "interval", "colname" => "x", "interval" => Dict("min" => 1, "max" => n))],
+        "nodes" => [Dict("id" => "r", "card" => Dict("type" => "rescale", "method" => Dict("type" => "zscore"), "inputs" => [Dict("cols" => "x")]))],
+        "groups" => Dict(),
+    )
+    rescaled() = DBInterface.execute(DataFrame, DashiBoard.REPOSITORY[], "SELECT x, x_rescaled FROM selection ORDER BY x")
+    loaded_files = spost("load-files", Dict("files" => ["store.csv"]))
+    resp = spost("train-evaluate-pipeline", upto(5))
+    after_training = rescaled()
 
-        @test haskey(spost("load-files", Dict("files" => ["store.csv"])), "result")
-        resp = spost("train-evaluate-pipeline", upto(5))
+    @testset "a run is recorded under one id" begin
+        @test haskey(loaded_files, "result")
         @test resp["result"]["run_id"] == 1
-        after_training = rescaled()
         # One id for the whole run, issued when it ran; a load carries none unless sent one.
         @test registry.log == [(:load, nothing), (:select, 1), (:train, 1), (:eval, 1)]
+    end
+
+    @testset "callbacks follow the run" begin
         @test sort!([take!(trained), take!(trained)]) == [(:a, 1), (:b, 1)]
         @test !isready(trained)
+    end
 
-        # Evaluated on twice the rows with run 1's weights: the first five rescale exactly as they
-        # did when trained, which retraining on all ten would not.
+    # Evaluated on twice the rows with run 1's weights: the first five rescale exactly as they did
+    # when trained, which retraining on all ten would not.
+    @testset "an evaluation reuses a run's weights" begin
         @test haskey(spost("evaluate-pipeline", merge(upto(10), Dict("from_id" => 1))), "result")
         @test first(rescaled(), 5) == after_training
+    end
 
-        # With a registry, an evaluation has to name whose weights to use, and the probe says so.
+    @testset "with a registry, an evaluation names from_id" begin
         issue = only(sprobe("evaluate-pipeline", upto(10))["error"]["data"]["issues"])
         @test issue["pointer"] == "/from_id"
+    end
 
-        # A run that succeeded but could not be recorded is reported as such.
+    # A source only the store reads loads like a file; without a store it is refused.
+    @testset "load-source" begin
+        loaded = spost("load-source", Dict("source" => Dict("rows" => 3)))["result"]
+        @test [c["name"] for c in loaded] == ["x", "_id"]
+        @test post_probe("load-source", Dict("source" => Dict("rows" => 3)))["error"]["data"]["kind"] == "load"
+    end
+
+    # A run that succeeded but could not be recorded is reported as such.
+    @testset "a run that cannot be recorded" begin
         registry.fail = true
         failed = spost("train-evaluate-pipeline", upto(5))["error"]["data"]
         @test failed["kind"] == "record"
         @test occursin("the registry is down", only(failed["errors"]))
-
-        # A source only the store reads loads like a file; without a store it is refused.
-        loaded = spost("load-source", Dict("source" => Dict("rows" => 3)))["result"]
-        @test [c["name"] for c in loaded] == ["x", "_id"]
-        @test post_probe("load-source", Dict("source" => Dict("rows" => 3)))["error"]["data"]["kind"] == "load"
     end
 end

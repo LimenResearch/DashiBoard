@@ -1,20 +1,18 @@
 ## Callbacks
 
-const LOAD_CALLBACK = ScopedValue{Vector{Any}}(Any[])
 const SELECT_CALLBACK = ScopedValue{Vector{Any}}(Any[])
 const TRAIN_CALLBACK = ScopedValue{Vector{Any}}(Any[])
 const EVAL_CALLBACK = ScopedValue{Vector{Any}}(Any[])
 
 """
-    Callbacks(; load = [], select = [], train = [], eval = [])
+    Callbacks(; select = [], train = [], eval = [])
 
 What follows a run as it happens, set with the `callbacks` keyword of `get_handlers`. Each event
-holds a list of functions, called in order with the run's id first: `f(run_id)` after the load and
-after the selection, `f(run_id, node)` after a node trains, `f(run_id, node, output_names)` after it
+holds a list of functions, called in order with the run's id first: `f(run_id)` after the
+selection, `f(run_id, node)` after a node trains, `f(run_id, node, output_names)` after it
 evaluates. Train and eval call them from several threads at once.
 """
 @kwarg struct Callbacks
-    load::Vector{Any} = Any[]
     select::Vector{Any} = Any[]
     train::Vector{Any} = Any[]
     eval::Vector{Any} = Any[]

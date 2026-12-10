@@ -51,7 +51,6 @@ function (load::Union{LoadFiles, LoadSource})()
     fill_table!(load)
     summaries = DataIngestion.summarize(REPOSITORY[], table.table; table.schema)
     log_load(REGISTRY[], load, summaries)
-    RunCallback(LOAD_CALLBACK[], nothing)()
     return summaries
 end
 

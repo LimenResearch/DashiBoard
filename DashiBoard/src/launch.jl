@@ -51,7 +51,6 @@ function get_handlers(
         EXTENSION_OF => extension_of,
         STORE => store,
         REGISTRY => registry,
-        LOAD_CALLBACK => callbacks.load,
         SELECT_CALLBACK => callbacks.select,
         TRAIN_CALLBACK => callbacks.train,
         EVAL_CALLBACK => callbacks.eval,

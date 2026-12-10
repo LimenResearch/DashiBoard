@@ -1,4 +1,4 @@
-# What streams a run's progress as it happens (the registry, in `seams.jl`, keeps the record). Each is
+# What streams a run's progress as it happens (the registry, `registry.jl`, keeps the record). Each is
 # a list, called in order with the run's id first: `f(run_id)` after the load and the selection,
 # `f(run_id, node)` after each node trains, `f(run_id, node, output_names)` after each evaluates.
 # Train and eval run on several threads at once.
@@ -30,7 +30,7 @@ end
 
 @constructible TableConfig
 
-# `run_id`, on the three requests, names the run a registry records the step under (`seams.jl`).
+# `run_id`, on the three requests, names the run a registry (`registry.jl`) records the step under.
 @kwarg struct LoadFiles <: ValidatedCallable
     files::FilesConfig
     table::TableConfig

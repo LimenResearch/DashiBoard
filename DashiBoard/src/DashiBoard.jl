@@ -6,9 +6,8 @@ public launch, default_parser
 public init_workspace, provenance, install_deployment, serve_deployment
 
 # What a plugin subtypes and extends, and the scoped values its instances are set in.
-public AbstractStore, AbstractRegistry, STORE, REGISTRY
-public save_weights, load_weights!, load_data!
-public issue_run_id, log_load, log_select, log_train, log_eval
+public AbstractStore, STORE, save_weights, load_weights!, load_data!
+public AbstractRegistry, REGISTRY, issue_run_id, log_load, log_select, log_train, log_eval
 
 using Base: Fix1
 
@@ -80,7 +79,8 @@ end
 const EXTENSIONS = ScopedValue(Dict{String, ExtensionConfig}())
 const EXTENSION_OF = ScopedValue(Dict{String, String}())
 
-include("seams.jl")
+include("store.jl")
+include("registry.jl")
 include("workspace.jl")
 include("interface.jl")
 include("handlers.jl")

@@ -138,6 +138,7 @@ mutable struct Recorder <: DashiBoard.AbstractRegistry
     fail::Bool
 end
 DashiBoard.issue_run_id(r::Recorder) = r.issued += 1
+DashiBoard.is_trained(r::Recorder, id) = (:train, id) in r.log
 DashiBoard.log_load(r::Recorder, args...) = push!(r.log, (:load,))
 DashiBoard.log_select(r::Recorder, id, args...) = push!(r.log, (:select, id))
 DashiBoard.log_train(r::Recorder, id, args...) = push!(r.log, (:train, id))
@@ -1177,6 +1178,10 @@ mktempdir() do ws
     @testset "with a registry, an evaluation names from_id" begin
         issue = only(sprobe("evaluate-pipeline", upto(10))["error"]["data"]["issues"])
         @test issue["pointer"] == "/from_id"
+        # And names one the registry recorded as trained.
+        unknown = only(sprobe("evaluate-pipeline", merge(upto(10), Dict("from_id" => 99)))["error"]["data"]["issues"])
+        @test unknown["pointer"] == "/from_id"
+        @test unknown["reason"] == "missing"
     end
 
     # A source only the store reads loads like a file; without a store it is refused.

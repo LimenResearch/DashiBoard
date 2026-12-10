@@ -4,11 +4,11 @@
     AbstractRegistry
 
 Supertype for what a deployment records about runs, and where it looks them up. Set one with the
-`registry` keyword of `get_handlers`; without one, runs have no id unless the caller names one,
-and nothing is recorded.
+`registry` keyword of `get_handlers`; without one, runs have no id, nothing is recorded, and no
+run can be named as `from_id`.
 
-Subtypes must implement [`issue_run_id`](@ref), [`log_load`](@ref), [`log_select`](@ref),
-[`log_train`](@ref) and [`log_eval`](@ref).
+Subtypes must implement [`issue_run_id`](@ref), [`is_trained`](@ref), [`log_load`](@ref),
+[`log_select`](@ref), [`log_train`](@ref) and [`log_eval`](@ref).
 """
 abstract type AbstractRegistry end
 
@@ -23,6 +23,16 @@ The id of a run, issued when it starts: the registry is the only issuer, so no t
 function issue_run_id end
 
 issue_run_id(::Nothing) = nothing
+
+"""
+    is_trained(registry::AbstractRegistry, run_id::Int64) -> Bool
+
+Whether run `run_id` was recorded as trained, so that a later run can take its weights. Without a
+registry no run can be named.
+"""
+function is_trained end
+
+is_trained(::Nothing, ::Int64) = false
 
 """
     log_load(registry::AbstractRegistry, load::Union{LoadFiles, LoadSource}, summaries::Vector{VariableSummary})

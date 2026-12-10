@@ -629,16 +629,27 @@ end
 """
     from_id_issues(registry, train::Bool, from_id) -> Vector
 
-With a registry, an evaluation without training names the run whose weights it uses: there are
-none in the request otherwise. Asked by the probe and by the run alike.
+The run whose weights this one uses. With a registry, an evaluation without training names it:
+there are none in the request otherwise. When named, it is a run the registry recorded as trained.
+Asked by the probe and by the run alike.
 """
 function from_id_issues(registry, train::Bool, from_id)
-    (train || !isnothing(from_id) || isnothing(registry)) && return []
+    if isnothing(from_id)
+        (train || isnothing(registry)) && return []
+        return [
+            (;
+                pointer = "/from_id", reason = "required", severity = "error", found = nothing,
+                allowed = nothing, missing = ["from_id"], related = String[],
+                message = "an evaluation names the run to take the weights from (`from_id`)",
+            ),
+        ]
+    end
+    is_trained(registry, from_id) && return []
     return [
         (;
-            pointer = "/from_id", reason = "required", severity = "error", found = nothing,
-            allowed = nothing, missing = ["from_id"], related = String[],
-            message = "an evaluation names the run to take the weights from (`from_id`)",
+            pointer = "/from_id", reason = "missing", severity = "error", found = from_id,
+            allowed = nothing, missing = String[], related = String[],
+            message = "no trained run has id $(from_id)",
         ),
     ]
 end

@@ -95,8 +95,9 @@ end
 
 function get_handlers(
         m::Module, workspace::AbstractString, config::WorkspaceConfig = read_workspace_file(workspace);
-        store::Maybe{AbstractStore} = nothing, registry::Maybe{AbstractRegistry} = nothing,
-        callbacks::NamedTuple = (;)
+        store::Maybe{AbstractStore} = nothing,
+        registry::Maybe{AbstractRegistry} = nothing,
+        callbacks::Callbacks = Callbacks()
     )
     (; directories, extensions) = config
 
@@ -121,8 +122,10 @@ end
 
 function launch(
         m::Module, workspace::AbstractString, config::WorkspaceConfig = read_workspace_file(workspace);
-        async::Bool = false, store::Maybe{AbstractStore} = nothing, registry::Maybe{AbstractRegistry} = nothing,
-        callbacks::NamedTuple = (;)
+        async::Bool = false,
+        store::Maybe{AbstractStore} = nothing,
+        registry::Maybe{AbstractRegistry} = nothing,
+        callbacks::Callbacks = Callbacks()
     )
 
     handlers, stream_handlers, probe_handlers, scope = get_handlers(m, workspace, config; store, registry, callbacks)

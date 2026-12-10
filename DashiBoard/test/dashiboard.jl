@@ -1140,7 +1140,7 @@ mktempdir() do ws
     # reason: it loads a table of its own.
     @testset "store, registry and callbacks" begin
         trained = Channel{Any}(Inf)
-        callbacks = (; train = [(id, node) -> put!(trained, (:a, id)), (id, node) -> put!(trained, (:b, id))])
+        callbacks = DashiBoard.Callbacks(train = [(id, node) -> put!(trained, (:a, id)), (id, node) -> put!(trained, (:b, id))])
         store, registry = MemoryStore(Dict()), Recorder(0, [], false)
         _handlers, _, _probes, _scope = DashiBoard.get_handlers(ws; data_dir, store, registry, callbacks)
         spost, sprobe = caller(_handlers, _scope), caller(_probes, _scope)
@@ -1181,7 +1181,5 @@ mktempdir() do ws
         loaded = spost("load-source", Dict("source" => Dict("rows" => 3)))["result"]
         @test [c["name"] for c in loaded] == ["x", "_id"]
         @test post_probe("load-source", Dict("source" => Dict("rows" => 3)))["error"]["data"]["kind"] == "load"
-
-        @test_throws ArgumentError DashiBoard.get_handlers(ws; data_dir, callbacks = (; trian = []))
     end
 end

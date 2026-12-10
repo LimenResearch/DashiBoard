@@ -10,12 +10,8 @@ function get_handlers(
         extension_of::AbstractDict = Dict{String, String}(),
         store::Maybe{AbstractStore} = nothing,
         registry::Maybe{AbstractRegistry} = nothing,
-        callbacks::NamedTuple = (;)
+        callbacks::Callbacks = Callbacks()
     )
-
-    # A misspelt event would otherwise be a list nothing ever calls.
-    unknown = setdiff(keys(callbacks), (:load, :select, :train, :eval))
-    isempty(unknown) || throw(ArgumentError("no event named $(join(unknown, ", ")) for callbacks"))
 
     handlers, stream_handlers = StringDict(), StringDict()
 
@@ -55,11 +51,10 @@ function get_handlers(
         EXTENSION_OF => extension_of,
         STORE => store,
         REGISTRY => registry,
-        # `callbacks` names lists by event: `(; train = [f, g])`; an event not named has none.
-        LOAD_CALLBACK => collect(Any, get(callbacks, :load, ())),
-        SELECT_CALLBACK => collect(Any, get(callbacks, :select, ())),
-        TRAIN_CALLBACK => collect(Any, get(callbacks, :train, ())),
-        EVAL_CALLBACK => collect(Any, get(callbacks, :eval, ())),
+        LOAD_CALLBACK => callbacks.load,
+        SELECT_CALLBACK => callbacks.select,
+        TRAIN_CALLBACK => callbacks.train,
+        EVAL_CALLBACK => callbacks.eval,
     )
 
     return handlers, stream_handlers, DashiBase.probe_handlers(handlers), scope
@@ -111,8 +106,8 @@ the workspace itself, which is a flat folder with everything in it; `serve_deplo
 deployment's layout and `dashiboard.toml` turn into these keywords. `extensions` and
 `extension_of` are the extensions loaded and what each registered, for a download to name them.
 `store` and `registry` are a plugin's `AbstractStore` and `AbstractRegistry`; without them, runs
-keep nothing beyond the request and record nothing. `callbacks` names, by event (`load`,
-`select`, `train`, `eval`), the functions that follow a run as it happens.
+keep nothing beyond the request and record nothing. `callbacks` are the `Callbacks` that follow a
+run as it happens.
 """
 function launch(
         workspace::AbstractString;
@@ -129,7 +124,7 @@ function launch(
         extension_of::AbstractDict = Dict{String, String}(),
         store::Maybe{AbstractStore} = nothing,
         registry::Maybe{AbstractRegistry} = nothing,
-        callbacks::NamedTuple = (;)
+        callbacks::Callbacks = Callbacks()
     )
 
     handlers, stream_handlers, probe_handlers, scope = get_handlers(

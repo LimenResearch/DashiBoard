@@ -1,14 +1,3 @@
-# What streams a run's progress as it happens (the registry, `registry.jl`, keeps the record). Each is
-# a list, called in order with the run's id first: `f(run_id)` after the load and the selection,
-# `f(run_id, node)` after each node trains, `f(run_id, node, output_names)` after each evaluates.
-# Train and eval run on several threads at once.
-const LOAD_CALLBACK = ScopedValue{Vector{Any}}(Any[])
-const SELECT_CALLBACK = ScopedValue{Vector{Any}}(Any[])
-const TRAIN_CALLBACK = ScopedValue{Vector{Any}}(Any[])
-const EVAL_CALLBACK = ScopedValue{Vector{Any}}(Any[])
-
-fire(callbacks, run_id, args...) = foreach(f -> f(run_id, args...), callbacks)
-
 abstract type ValidatedCallable end
 
 # simple case: `x` is a callable and already validated struct
@@ -45,7 +34,7 @@ function (load::LoadFiles)()
     DataIngestion.load_files(REPOSITORY[], paths, table.table; table.schema, row_number = table.id_var)
     summaries = DataIngestion.summarize(REPOSITORY[], table.table; table.schema)
     log_load(REGISTRY[], run_id, load, summaries)
-    fire(LOAD_CALLBACK[], run_id)
+    RunCallback(LOAD_CALLBACK[], run_id)()
     return summaries
 end
 
@@ -64,7 +53,7 @@ function (load::LoadSource)()
     load_data!(STORE[], REPOSITORY[], source, table.table; table.schema, row_number = table.id_var)
     summaries = DataIngestion.summarize(REPOSITORY[], table.table; table.schema)
     log_load(REGISTRY[], run_id, load, summaries)
-    fire(LOAD_CALLBACK[], run_id)
+    RunCallback(LOAD_CALLBACK[], run_id)()
     return summaries
 end
 
@@ -101,7 +90,7 @@ function (select::SelectData)()
         )
     end
     log_select(REGISTRY[], run_id, select)
-    fire(SELECT_CALLBACK[], run_id)
+    RunCallback(SELECT_CALLBACK[], run_id)()
     return
 end
 
@@ -265,10 +254,7 @@ function get_thunk(rp::RunPipeline)
 
     # Called with the id the caller issued for the whole run (`execute_pipeline`), or on its own.
     function run(run_id = rp.run_id)
-        # Read here, not in the threads Pipelines starts: each node calls them as it finishes.
-        train_callbacks, eval_callbacks = TRAIN_CALLBACK[], EVAL_CALLBACK[]
-        train_callback = node -> fire(train_callbacks, run_id, node)
-        eval_callback = (node, output_names) -> fire(eval_callbacks, run_id, node, output_names)
+        train_callback, eval_callback = RunCallback(TRAIN_CALLBACK[], run_id), RunCallback(EVAL_CALLBACK[], run_id)
         return try
             isnothing(rp.from_id) || load_weights!(STORE[], rp.from_id, pipeline.nodes)
             if train

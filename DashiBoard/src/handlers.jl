@@ -627,6 +627,23 @@ function empty_group_issues(groups::AbstractDict)
 end
 
 """
+    from_id_issues(registry, train::Bool, from_id) -> Vector
+
+With a registry, an evaluation without training names the run whose weights it uses: there are
+none in the request otherwise. Asked by the probe and by the run alike.
+"""
+function from_id_issues(registry, train::Bool, from_id)
+    (train || !isnothing(from_id) || isnothing(registry)) && return []
+    return [
+        (;
+            pointer = "/from_id", reason = "required", severity = "error", found = nothing,
+            allowed = nothing, missing = ["from_id"], related = String[],
+            message = "an evaluation names the run to take the weights from (`from_id`)",
+        ),
+    ]
+end
+
+"""
     overwrite_warnings(pipeline, cols)
 
 A warning per node whose outputs replace a column that already exists — in the source, or emitted

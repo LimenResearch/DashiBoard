@@ -156,20 +156,11 @@ function get_thunk(rp::RunPipeline)
         throw(DashiBase.StructuredException(to_config(failure)))
     end
 
-    # With a registry, evaluating without training has to say whose weights to use: there are none
-    # in the request otherwise. Here rather than at construction so the probe reports it too.
-    if !train && isnothing(rp.from_id) && !isnothing(REGISTRY[])
-        issue = (;
-            pointer = "/from_id",
-            reason = "required",
-            severity = "error",
-            found = nothing,
-            allowed = nothing,
-            missing = ["from_id"],
-            related = String[],
-            message = "an evaluation names the run to take the weights from (`from_id`)",
-        )
-        failure = (; kind = "pipeline", cols, errors = [issue.message], issues = [issue], referable = may_refer)
+    # Here rather than at construction so the probe reports it too.
+    from_id_refused = from_id_issues(REGISTRY[], train, rp.from_id)
+    if !isempty(from_id_refused)
+        errors = [issue.message for issue in from_id_refused]
+        failure = (; kind = "pipeline", cols, errors, issues = from_id_refused, referable = may_refer)
         throw(DashiBase.StructuredException(to_config(failure)))
     end
 

@@ -112,6 +112,55 @@ end
     @test_throws Exception DashiBoard.get_thunk(DashiBoard.LoadFiles, Dict("files" => Dict("files" => String[])))
 end
 
+# A plugin's store and registry, kept in memory.
+struct MemoryStore <: DashiBoard.AbstractStore
+    weights::Dict{Tuple{Int64, Int64}, Any}
+end
+function DashiBoard.save_weights(s::MemoryStore, id, nodes)
+    for (i, n) in enumerate(nodes)
+        s.weights[(id, i)] = (Pipelines.get_model(n), Pipelines.get_state(n))
+    end
+end
+function DashiBoard.load_weights!(s::MemoryStore, id, nodes)
+    for (i, n) in enumerate(nodes)
+        model, state = s.weights[(id, i)]
+        Pipelines.set_model!(n, model)
+        Pipelines.set_state!(n, state)
+    end
+end
+DashiBoard.source_reader(::MemoryStore, source) = "(SELECT range + 1 AS x FROM range($(source["rows"])))"
+# A file destination, written as DashiBoard writes a table; this store keeps no other.
+function DashiBoard.write_outputs(::MemoryStore, repo, table, cols, destination, load)
+    path = destination["target"]
+    DashiBoard.ExportData(; table, destination = path, options = DashiBoard.DataIngestion.writer_options(path), cols)()
+    return
+end
+
+# `lookups` counts the `run_record` calls, which a request makes once.
+mutable struct Recorder <: DashiBoard.AbstractRegistry
+    issued::Int64
+    log::Vector{Any}
+    fail::Bool
+    lookups::Int64
+end
+DashiBoard.issue_run_id(r::Recorder) = r.issued += 1
+# What each run recorded, as `run_record` answers it, and the record of the load it read.
+const RUN_RECORDS = Dict{Int64, DashiBoard.RunRecord}()
+const RUN_LOADS = Dict{Int64, Any}()
+function DashiBoard.run_record(r::Recorder, id)
+    r.lookups += 1
+    return get(RUN_RECORDS, id, nothing)
+end
+function DashiBoard.log_eval(r::Recorder, id, select, run, probe, result, load; trained)
+    r.fail && error("the registry is down")
+    isnothing(load) && error("the table has no load record; reload it")
+    RUN_LOADS[id] = load
+    RUN_RECORDS[id] = DashiBoard.RunRecord(;
+        run.pipeline, result.key_columns, trained, from = run.from_id,
+    )
+    push!(r.log, (:eval, id))
+end
+
 mktempdir() do ws
     pipeline_dir = joinpath(ws, "pipeline") |> mkdir
     filter_dir = joinpath(ws, "filter") |> mkdir
@@ -292,7 +341,8 @@ mktempdir() do ws
                 path = joinpath(ws, "buffer_bundle.zip")
                 DashiBoard.bundle_pipeline(Dict("cards" => doc, "name" => "x"))(path)
                 toml = TOML.parse(zip_readentry(ZipReader(read(path)), "dashiboard.toml", String))
-                @test toml == Dict("extensions" => Dict("Fake" => Dict("is_plugin" => true)))
+                # The entry as the workspace file gives it, its `options` included.
+                @test toml == Dict("extensions" => Dict("Fake" => Dict("is_plugin" => true, "options" => Dict())))
             end
         )
     end
@@ -318,9 +368,49 @@ mktempdir() do ws
 
         params = JSON.parsefile(joinpath(@__DIR__, "static", "load.json"))
         resp = post("load-files", params)
-        summaries = resp["result"]
+        summaries = resp["result"]["summaries"]
         @test summaries[end - 1]["name"] == "Ir"
         @test summaries[end]["name"] == "_id"
+        @test isempty(resp["result"]["issues"])
+    end
+
+    # Rows are numbered by the key, whatever order the file has them in; a key that does not
+    # identify every row loads anyway, with a warning per shortfall, counted.
+    @testset "key_columns" begin
+        write(joinpath(data_dir, "keys.csv"), "k,g\n3,x\n1,x\n2,y\n,y\n")
+        write(joinpath(data_dir, "reserved.csv"), "_id,a\n1,2\n")
+        try
+            numbered() = DBInterface.execute(DataFrame, repo, "SELECT k, _id FROM source ORDER BY _id")
+            resp = post("load-files", Dict("files" => ["keys.csv"], "key_columns" => "k"))
+            @test isequal(numbered().k, [1, 2, 3, missing])
+            null = only(resp["result"]["issues"])
+            @test (null["pointer"], null["reason"], null["found"]) == ("/key_columns", "null", 1)
+            # The table keeps its load: key, counts and the files it was read from.
+            record = DashiBoard.read_load_record(repo, DashiBoard.TableConfig(table = "source", id_var = "_id"))
+            @test (record.key_columns, record.null, record.files) == (["k"], 1, [joinpath(data_dir, "keys.csv")])
+
+            resp = post("load-files", Dict("files" => ["keys.csv"], "key_columns" => ["g", "k"]))
+            @test isempty(filter(i -> i["reason"] == "ties", resp["result"]["issues"]))
+            resp = post("load-files", Dict("files" => ["keys.csv"], "key_columns" => ["g"]))
+            ties = only(resp["result"]["issues"])
+            @test (ties["reason"], ties["found"], ties["severity"]) == ("ties", 2, "warning")
+
+            # A source with a column named as the row id is refused before anything loads.
+            refused = post("load-files", Dict("files" => ["reserved.csv"]))["error"]["data"]
+            @test refused["kind"] == "load"
+            @test (only(refused["issues"])["pointer"], only(refused["issues"])["reason"]) == ("/files", "reserved")
+            # A key column the data does not have is refused as well, and the table keeps its last load.
+            refused = post("load-files", Dict("files" => ["keys.csv"], "key_columns" => ["k", "kk"]))["error"]["data"]
+            @test refused["kind"] == "load"
+            missing_key = only(refused["issues"])
+            @test (missing_key["pointer"], missing_key["reason"], missing_key["found"]) == ("/key_columns", "missing", ["kk"])
+            @test DashiBoard.read_load_record(repo, DashiBoard.TableConfig(table = "source", id_var = "_id")).key_columns == ["g"]
+        finally
+            rm(joinpath(data_dir, "keys.csv"))
+            rm(joinpath(data_dir, "reserved.csv"))
+            # The testsets below run on the table loaded before this one.
+            post("load-files", Dict("files" => ["pollution.csv"]))
+        end
     end
 
     @testset "document and configurations" begin
@@ -547,9 +637,10 @@ mktempdir() do ws
             "Content-Type" => "text/csv", "Content-Length" => string(ncodeunits(s)),
             "Content-Disposition" => "attachment; filename=\"processed-data.csv\"",
         )
+        # Every column but the row id, as `export-table` writes the same table.
         l1, l2 = Iterators.take(eachsplit(s, '\n'), 2)
-        @test l1 == "No,year,month,day,hour,pm2.5,DEWP,TEMP,PRES,cbwd,Iws,Is,Ir,_id,_percentile_partition,_tiled_partition"
-        @test l2 == "8761,2011,1,1,0,NA,-21,-9,1033.0,NW,570.41,0,0,8761,1,1"
+        @test l1 == "No,year,month,day,hour,pm2.5,DEWP,TEMP,PRES,cbwd,Iws,Is,Ir,_percentile_partition,_tiled_partition"
+        @test l2 == "8761,2011,1,1,0,NA,-21,-9,1033.0,NW,570.41,0,0,1,1"
 
         path = joinpath(data_dir, "rows.json")
         params = JSON.parsefile(joinpath(@__DIR__, "static", "fetch.json"))
@@ -589,6 +680,35 @@ mktempdir() do ws
         @test isnothing(tbl["values"][1]["bad"])
         @test tbl["values"][1]["good"] == 2.5
         @test tbl["values"][1]["s"] == "x"
+    end
+
+    # The working table of a run, written as a file a load can read again: every column
+    # but the row id, in the format the extension names.
+    @testset "export-table" begin
+        ran = post("train-evaluate-pipeline", JSON.parsefile(joinpath(@__DIR__, "static", "pipeline-groups.json")))["result"]
+        exported = post("export-table", Dict("path" => "out/selection.parquet"))["result"]
+        names = [c["name"] for c in exported["columns"]]
+        @test "TEMP" in names
+        @test !("_id" in names)
+        @test names == [c["name"] for c in ran["summaries"] if c["name"] != "_id"]
+        written = DBInterface.execute(DataFrame, repo, "FROM read_parquet('$(joinpath(data_dir, "out", "selection.parquet"))')")
+        @test string.(propertynames(written)) == names
+        @test haskey(post("export-table", Dict("path" => "../selection.csv")), "error")
+        @test haskey(post("export-table", Dict("path" => "selection.xlsx")), "error")
+        # A `txt` is read but has no delimiter of its own to be written with.
+        txt = only(post("export-table", Dict("path" => "out/selection.txt"))["error"]["data"]["issues"])
+        @test (txt["pointer"], txt["reason"]) == ("/path", "format")
+        # A `tsv` is written tab-delimited, and loads again.
+        @test haskey(post("export-table", Dict("path" => "out/selection.tsv")), "result")
+        tsv = joinpath(data_dir, "out", "selection.tsv")
+        @test first(eachline(tsv)) == join(names, '\t')
+        reloaded = DBInterface.execute(DataFrame, repo, "FROM read_csv('$(tsv)')")
+        @test string.(propertynames(reloaded)) == names && nrow(reloaded) == nrow(written)
+        # An existing file is kept unless the request says to replace it.
+        exists = only(post("export-table", Dict("path" => "out/selection.tsv"))["error"]["data"]["issues"])
+        @test (exists["pointer"], exists["reason"]) == ("/path", "exists")
+        @test haskey(post("export-table", Dict("path" => "out/selection.tsv", "overwrite" => true)), "result")
+        rm(joinpath(data_dir, "out"); recursive = true)
     end
 
     @testset "validate-card" begin
@@ -1053,8 +1173,8 @@ mktempdir() do ws
     end
 
     # With a layout, a file is offered for what its folder says it is, as long as its content
-    # agrees; one whose content says otherwise is reported, not offered. Last: it loads a table
-    # of its own over the one every testset above reads.
+    # agrees; one whose content says otherwise is reported, not offered. It loads a table of its
+    # own over the one the testsets above read.
     @testset "files by folder" begin
         mktempdir() do ws
             for d in ("data", "pipeline/sub", "filter")
@@ -1097,8 +1217,155 @@ mktempdir() do ws
             @test haskey(apost("write-training", Dict("path" => "t.toml", "text" => model_text)), "error")
 
             # A table is loaded from the data folder, not the workspace root.
-            loaded = lpost("load-files", Dict("name" => "t", "files" => ["t.csv"]))["result"]
+            loaded = lpost("load-files", Dict("name" => "t", "files" => ["t.csv"]))["result"]["summaries"]
             @test [c["name"] for c in loaded] == ["a", "b", "_id"]
         end
+    end
+
+    # What a plugin sees: a store keeping weights between requests, a registry recording each step
+    # under the run's id. Last, as it loads tables of its own.
+    store, registry = MemoryStore(Dict()), Recorder(0, [], false, 0)
+    _handlers, _, _probes, _scope = DashiBoard.get_handlers(ws; data_dir, store, registry)
+    spost, sprobe = caller(_handlers, _scope), caller(_probes, _scope)
+
+    write(joinpath(data_dir, "store.csv"), "x\n" * join(1:10, "\n") * "\n")
+    upto(n) = Dict(
+        "filters" => [Dict("type" => "interval", "colname" => "x", "interval" => Dict("min" => 1, "max" => n))],
+        "nodes" => [Dict("id" => "r", "card" => Dict("type" => "rescale", "method" => Dict("type" => "zscore"), "inputs" => [Dict("cols" => "x")]))],
+        "groups" => Dict(),
+    )
+    rescaled() = DBInterface.execute(DataFrame, DashiBoard.REPOSITORY[], "SELECT x, x_rescaled FROM selection ORDER BY x")
+    loaded_files = spost("load-files", Dict("files" => ["store.csv"]))
+    resp = spost("train-evaluate-pipeline", upto(5))
+    after_training = rescaled()
+
+    @testset "a run is recorded under one id" begin
+        @test haskey(loaded_files, "result")
+        @test resp["result"]["run_id"] == 1
+        # One id for the whole run, issued when it ran; a load belongs to no run, and the run is
+        # given the record kept on the table it was loaded into.
+        @test registry.log == [(:eval, 1)]
+        @test RUN_LOADS[1].files == [joinpath(data_dir, "store.csv")]
+    end
+
+    # Evaluated on twice the rows with run 1's weights: the first five rescale exactly as they did
+    # when trained, which retraining on all ten would not.
+    @testset "an evaluation reuses a run's weights" begin
+        @test haskey(spost("evaluate-pipeline", merge(upto(10), Dict("from_id" => 1))), "result")
+        @test first(rescaled(), 5) == after_training
+    end
+
+    @testset "with a registry, an evaluation names from_id" begin
+        issue = only(sprobe("evaluate-pipeline", upto(10))["error"]["data"]["issues"])
+        @test issue["pointer"] == "/from_id"
+        # And names one the registry recorded as trained.
+        unknown = only(sprobe("evaluate-pipeline", merge(upto(10), Dict("from_id" => 99)))["error"]["data"]["issues"])
+        @test unknown["pointer"] == "/from_id"
+        @test unknown["reason"] == "missing"
+
+        # Without a store no weights can be loaded, so none are named; and a run trained without
+        # one kept none, so it is recorded as not trained.
+        _nostore, _, _nostore_probes, _nostore_scope = DashiBoard.get_handlers(ws; data_dir, registry)
+        npost, nprobe = caller(_nostore, _nostore_scope), caller(_nostore_probes, _nostore_scope)
+        nostore = only(nprobe("evaluate-pipeline", merge(upto(10), Dict("from_id" => 1)))["error"]["data"]["issues"])
+        @test (nostore["pointer"], nostore["reason"]) == ("/from_id", "store")
+        unkept = npost("train-evaluate-pipeline", upto(5))["result"]["run_id"]
+        @test !RUN_RECORDS[unkept].trained
+        @test only(sprobe("evaluate-pipeline", merge(upto(10), Dict("from_id" => unkept)))["error"]["data"]["issues"])["reason"] == "missing"
+    end
+
+    # The key reaches the run: its shortfalls are warned about in the probe without stopping the
+    # run, the result returns it, and an evaluation on rows keyed otherwise is warned about.
+    @testset "the run reports the key" begin
+        write(joinpath(data_dir, "ties.csv"), "x\n" * join([1, 1, 2, 3, 4, 5], "\n") * "\n")
+        spost("load-files", Dict("files" => ["ties.csv"], "key_columns" => "x"))
+        ties = only(sprobe("train-evaluate-pipeline", upto(5))["result"]["issues"])
+        @test (ties["pointer"], ties["reason"], ties["found"]) == ("/key_columns", "ties", 1)
+        fit = spost("train-evaluate-pipeline", upto(5))["result"]
+        @test fit["key_columns"] == ["x"]
+
+        spost("load-files", Dict("files" => ["store.csv"]))
+        evaluation = merge(upto(10), Dict("from_id" => fit["run_id"]))
+        other = only(sprobe("evaluate-pipeline", evaluation)["result"]["issues"])
+        @test (other["pointer"], other["reason"], other["found"]) == ("/from_id", "key_columns", ["x"])
+        @test haskey(spost("evaluate-pipeline", evaluation), "result")
+        rm(joinpath(data_dir, "ties.csv"))
+    end
+
+    # Weights are set by position, so an evaluation runs the trained run's cards: taken from the
+    # record when only `from_id` is sent, refused when the cards sent differ, accepted when they
+    # differ only in how they are written.
+    @testset "an evaluation runs the trained pipeline" begin
+        # The probe asks the registry once, for the record everything about `from_id` comes from.
+        lookups = registry.lookups
+        @test haskey(sprobe("evaluate-pipeline", merge(upto(10), Dict("from_id" => 1))), "result")
+        @test registry.lookups == lookups + 1
+        @test haskey(spost("evaluate-pipeline", Dict("from_id" => 1)), "result")
+        @test first(rescaled(), 5) == after_training
+
+        edited = deepcopy(upto(10))
+        edited["nodes"][1]["card"]["suffix"] = "z"
+        issue = only(sprobe("evaluate-pipeline", merge(edited, Dict("from_id" => 1)))["error"]["data"]["issues"])
+        @test (issue["pointer"], issue["reason"]) == ("/nodes", "trained")
+
+        spelled = deepcopy(upto(10))
+        spelled["nodes"][1]["card"]["suffix"] = "rescaled"
+        @test haskey(sprobe("evaluate-pipeline", merge(spelled, Dict("from_id" => 1))), "result")
+    end
+
+    @testset "get-run" begin
+        run = spost("get-run", Dict("run_id" => 1))["result"]
+        @test (run["run_id"], run["trained"], run["nodes"]) == (1, true, upto(5)["nodes"])
+        @test spost("get-run", Dict("run_id" => 99))["error"]["data"]["kind"] == "run"
+    end
+
+    # Where a run's outputs go: a file in the data directory, checked in the probe and written by
+    # the store after the run, with the load's key, the columns read and written, and the row id
+    # standing in for a missing key.
+    @testset "a run writes its outputs" begin
+        to(path, extra...) = merge(upto(5), Dict("destination" => Dict("target" => path, extra...)))
+        for path in ("../x.csv", "/tmp/x.csv")
+            outside = only(sprobe("train-evaluate-pipeline", to(path))["error"]["data"]["issues"])
+            @test (outside["pointer"], outside["reason"]) == ("/destination/target", "outside")
+        end
+        nostore = only(post_probe("train-evaluate-pipeline", to("runs/x.csv"))["error"]["data"]["issues"])
+        @test (nostore["pointer"], nostore["reason"]) == ("/destination", "store")
+
+        ran = spost("train-evaluate-pipeline", to("runs/x.csv"))
+        @test haskey(ran, "result")
+        written = DBInterface.execute(DataFrame, DashiBoard.REPOSITORY[], "FROM read_csv('$(joinpath(data_dir, "runs", "x.csv"))')")
+        @test string.(propertynames(written)) == ["x", "x_rescaled", "_id"]
+        exists = only(sprobe("train-evaluate-pipeline", to("runs/x.csv"))["error"]["data"]["issues"])
+        @test (exists["pointer"], exists["reason"]) == ("/destination/target", "exists")
+        @test haskey(sprobe("train-evaluate-pipeline", to("runs/x.csv", "overwrite" => true)), "result")
+        # A path under any key but `target` names no destination: the run writes nothing.
+        untargeted = merge(upto(5), Dict("destination" => Dict("destination" => "runs/y.csv")))
+        @test haskey(spost("train-evaluate-pipeline", untargeted), "result")
+        @test !isfile(joinpath(data_dir, "runs", "y.csv"))
+        rm(joinpath(data_dir, "runs"); recursive = true)
+    end
+
+    # A source only the store reads loads like a file; without a store it is refused.
+    @testset "load-source" begin
+        loaded = spost("load-source", Dict("source" => Dict("rows" => 3)))["result"]["summaries"]
+        @test [c["name"] for c in loaded] == ["x", "_id"]
+        record = DashiBoard.read_load_record(DashiBoard.REPOSITORY[], DashiBoard.TableConfig(table = "source", id_var = "_id"))
+        @test (record.source, record.files) == (Dict("rows" => 3), String[])
+        @test post_probe("load-source", Dict("source" => Dict("rows" => 3)))["error"]["data"]["kind"] == "load"
+    end
+
+    # A run that succeeded but could not be recorded is reported as such.
+    @testset "a run that cannot be recorded" begin
+        # A table loaded without a record, by another tool say.
+        spost("load-files", Dict("files" => ["store.csv"]))
+        DBInterface.execute(Returns(nothing), DashiBoard.REPOSITORY[], "COMMENT ON TABLE source IS NULL;")
+        unrecorded = spost("train-evaluate-pipeline", upto(5))["error"]["data"]
+        @test unrecorded["kind"] == "record"
+        @test occursin("reload", only(unrecorded["errors"]))
+
+        registry.fail = true
+        failed = spost("train-evaluate-pipeline", upto(5))["error"]["data"]
+        @test failed["kind"] == "record"
+        @test occursin("the registry is down", only(failed["errors"]))
     end
 end

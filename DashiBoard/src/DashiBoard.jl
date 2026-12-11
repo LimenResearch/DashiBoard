@@ -5,6 +5,10 @@ public launch, default_parser
 # What a deployment's install and `serve.jl` call.
 public init_workspace, provenance, install_deployment, serve_deployment
 
+# What a plugin subtypes and extends, and the scoped values its instances are set in.
+public AbstractStore, STORE, save_weights, load_weights!, source_reader, write_outputs
+public AbstractRegistry, REGISTRY, issue_run_id, run_record, log_eval, LoadRecord, RunRecord
+
 using Base: Fix1
 
 using Base.ScopedValues: ScopedValue
@@ -15,7 +19,7 @@ using Logging: Logging, AbstractLogger, with_logger, current_logger
 
 using Scratch: @get_scratch!
 
-using StructUtils: @kwarg
+using StructUtils: @kwarg, StructUtils
 
 using JSON: JSON
 
@@ -56,7 +60,11 @@ const cache_directory() = @get_scratch!("cache")
 
 const REPOSITORY = Ref{Repository}()
 
-const ID_VAR = ScopedValue("_id")
+# The column name DashiBoard reserves for its row id, unless the workspace file's `row_id` names
+# another: the one place the default is written.
+const DEFAULT_ROW_ID = "_id"
+
+const ID_VAR = ScopedValue(DEFAULT_ROW_ID)
 
 # The directory every file route is confined to, and the two kinds of file Pipelines has no
 # directory for. The tables' and the configurations' directories are DataIngestion's and
@@ -65,8 +73,10 @@ const WORKSPACE = ScopedValue(".")
 const PIPELINE_DIR = ScopedValue(".")
 const FILTER_DIR = ScopedValue(".")
 
+# `options` is the extension's own table, passed as is to its `tracking` (see `get_handlers`).
 @kwarg struct ExtensionConfig
     is_plugin::Bool = false
+    options::StringDict = StringDict()
 end
 
 # The extensions the server was launched with — as the workspace
@@ -75,8 +85,11 @@ end
 const EXTENSIONS = ScopedValue(Dict{String, ExtensionConfig}())
 const EXTENSION_OF = ScopedValue(Dict{String, String}())
 
+include("store.jl")
+include("registry.jl")
 include("workspace.jl")
 include("interface.jl")
+include("key.jl")
 include("handlers.jl")
 include("bundle.jl")
 include("middleware.jl")

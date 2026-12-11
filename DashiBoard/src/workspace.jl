@@ -21,7 +21,10 @@ end
     training::String = "training"
 end
 
+# `row_id` is the column name DashiBoard reserves for its row id: a deployment loading tables that
+# carry their own `_id` (MongoDB exports, say) names another.
 @kwarg struct WorkspaceConfig
+    row_id::String = DEFAULT_ROW_ID
     extensions::Dict{String, ExtensionConfig} = Dict{String, ExtensionConfig}()
     directories::DirectoriesConfig = DirectoriesConfig()
     server::ServerConfig = ServerConfig()
@@ -29,8 +32,15 @@ end
 
 # What a workspace file may say, checked before any of it is used: a table DashiBoard does not
 # know, or a value of the wrong kind, would otherwise be skipped or fail somewhere unrelated.
-# TODO: error on additional properties?
 @constructible WorkspaceConfig
+
+# An entry no field reads is refused rather than skipped, so a misspelt table or key is named
+# instead of silently meaning the default. An extension's `options` is its own and not checked.
+function StructUtils.unknownfield(
+        ::DashiBase.DashiStyle, ::Type{T}, key, value
+    ) where {T <: Union{WorkspaceConfig, ServerConfig, DirectoriesConfig, ExtensionConfig}}
+    throw(ArgumentError("$(WORKSPACE_FILE): `$(key)` is not an entry of $(nameof(T))"))
+end
 
 """
     read_workspace_file(workspace) -> WorkspaceConfig
@@ -93,6 +103,23 @@ function provenance(modules::AbstractVector)
     return table
 end
 
+"""
+    tracking(m, workspace, extensions) -> (; store, registry)
+
+The store and registry of the one listed extension that keeps runs: the module of that name in
+`m` that defines `tracking(workspace, options)`, called with its entry's `options`. Found here, so
+whoever serves a workspace gets them from its file alone. Without one, runs keep and record
+nothing; two are refused, as each would hold only part of a run.
+"""
+function tracking(m::Module, workspace::AbstractString, extensions::AbstractDict)
+    trackers = [(ext, cfg) for (ext, cfg) in pairs(extensions) if isdefined(getglobal(m, Symbol(ext)), :tracking)]
+    isempty(trackers) && return (; store = nothing, registry = nothing)
+    length(trackers) > 1 &&
+        throw(ArgumentError("only one extension may keep runs, but $(join(sort!(first.(trackers)), ", ")) define `tracking`"))
+    ext, cfg = only(trackers)
+    return getglobal(m, Symbol(ext)).tracking(workspace, cfg.options)
+end
+
 function get_handlers(m::Module, workspace::AbstractString, config::WorkspaceConfig = read_workspace_file(workspace))
     (; directories, extensions) = config
 
@@ -107,11 +134,12 @@ function get_handlers(m::Module, workspace::AbstractString, config::WorkspaceCon
     plugins = Parser[plugin_module.DEFAULT_PARSER for plugin_module in plugin_modules]
     parser = default_parser(; plugins)
     extension_of = provenance(plugin_modules)
+    (; store, registry) = tracking(m, abspath(workspace), extensions)
 
     return get_handlers(
         abspath(workspace);
         data_dir, pipeline_dir, filter_dir, model_dir, training_dir,
-        parser, extensions, extension_of
+        parser, extensions, extension_of, store, registry, config.row_id
     )
 end
 

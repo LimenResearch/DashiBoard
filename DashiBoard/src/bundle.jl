@@ -108,6 +108,16 @@ Base.showerror(io::IO, err::BundleError) = print(io, join((issue.message for iss
 
 Pipelines.issue_report(err::BundleError) = err.issues
 
+# A request a handler refuses before doing anything, with the issues saying why. Its kind is the
+# route's, given by the `StructuredHandler` that answers it.
+struct RefusedError <: Exception
+    issues::Vector{Any}
+end
+
+Base.showerror(io::IO, err::RefusedError) = print(io, join((issue.message for issue in err.issues), "; "))
+
+Pipelines.issue_report(err::RefusedError) = err.issues
+
 # The name a download is filed under becomes file names in the zip and the name of the zip: it
 # has to be one plain name.
 function file_stem(name)

@@ -121,6 +121,24 @@ function stream_response(h::JSONStreamHandler, stream::HTTP.Stream, s::AbstractS
     return
 end
 
+"""
+    issue(; pointer, reason, severity, message, found = nothing, allowed = nothing,
+        missing = String[], related = String[])
+
+The one issue shape every route answers with: where (`pointer`, a JSON Pointer into the request),
+why (`reason`), how bad (`severity`: `"error"` refuses, `"warning"` lets the request go ahead),
+what was there (`found`), what would be accepted (`allowed`), what is absent (`missing`), what else
+it concerns (`related`, as pointers) and a sentence for a person (`message`). Built here so every
+field is present in every issue a client reads.
+"""
+function issue(;
+        pointer::AbstractString, reason::AbstractString, severity::AbstractString,
+        message::AbstractString, found = nothing, allowed = nothing,
+        missing::AbstractVector = String[], related::AbstractVector = String[]
+    )
+    return (; pointer, reason, severity, found, allowed, missing, related, message)
+end
+
 # What the GET download asks for, as the request a client would have sent to `/rpc-stream`.
 const PROCESSED_DATA_REQUEST = """{"jsonrpc":"2.0","id":0,"method":"get-processed-data","params":{}}"""
 
@@ -135,7 +153,9 @@ built and then died while running. That split is on which call threw, which is o
 "is this the author's mistake or ours" is not, and a field that claims to know would be guessing.
 
 A client reads the two the same way and means different things by them: a `pipeline` failure sends
-the author back to the cards, an `execution` failure back to the data.
+the author back to the cards, an `execution` failure back to the data. Two more are of a run that
+succeeded: `"export"`, its outputs could not be written to its destination, and `"record"`, the
+registry could not record it.
 """
 function failure_report(kind::Symbol, exception::Exception)
     # Four kinds of failure carry a JSON Pointer into the document, so the form can address the
@@ -145,7 +165,7 @@ function failure_report(kind::Symbol, exception::Exception)
     # duplicate id, a binder error from DuckDB — has only its message.
     # Validation collects, so one schema failure and twenty arrive in the same shape; a chain
     # fails on the first one, so it arrives singular and is wrapped to match.
-    issues = if exception isa Union{Pipelines.SchemaValidationErrors, BundleError}
+    issues = if exception isa Union{Pipelines.SchemaValidationErrors, BundleError, RefusedError}
         Pipelines.issue_report(exception)
     elseif exception isa Union{Pipelines.ThroughError, Pipelines.ProductError, StreamlinerCore.TransformError}
         [Pipelines.issue_report(exception)]

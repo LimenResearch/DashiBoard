@@ -7,7 +7,10 @@ function get_handlers(
         training_dir::AbstractString = mkpath(abspath(workspace, "training")),
         parser::Pipelines.Parser = Pipelines.default_parser(),
         extensions::AbstractDict = Dict{String, ExtensionConfig}(),
-        extension_of::AbstractDict = Dict{String, String}()
+        extension_of::AbstractDict = Dict{String, String}(),
+        store::Maybe{AbstractStore} = nothing,
+        registry::Maybe{AbstractRegistry} = nothing,
+        row_id::AbstractString = DEFAULT_ROW_ID
     )
 
     handlers, stream_handlers = StringDict(), StringDict()
@@ -26,10 +29,13 @@ function get_handlers(
     end
 
     handlers["load-files"] = StructuredHandler(load_files, :load)
+    handlers["load-source"] = StructuredHandler(load_source, :load)
+    handlers["export-table"] = StructuredHandler(export_selection, :export)
     handlers["get-card-ir"] = get_card_ir
     handlers["validate-card"] = StructuredHandler(validate_card, :pipeline)
     handlers["evaluate-pipeline"] = evaluate_pipeline
     handlers["train-evaluate-pipeline"] = train_evaluate_pipeline
+    handlers["get-run"] = StructuredHandler(get_run, :run)
 
     stream_handlers["bundle-pipeline"] = StructuredHandler(bundle_pipeline, :bundle)
     stream_handlers["fetch-data"] = fetch_data
@@ -45,6 +51,9 @@ function get_handlers(
         FILTER_DIR => filter_dir,
         EXTENSIONS => extensions,
         EXTENSION_OF => extension_of,
+        STORE => store,
+        REGISTRY => registry,
+        ID_VAR => row_id,
     )
 
     return handlers, stream_handlers, DashiBase.probe_handlers(handlers), scope
@@ -86,7 +95,7 @@ function launch(
 end
 
 """
-    launch(workspace; host, port, async, data_dir, pipeline_dir, filter_dir, model_dir, training_dir, parser)
+    launch(workspace; host, port, async, data_dir, pipeline_dir, filter_dir, model_dir, training_dir, parser, store, registry, row_id)
 
 Serve DashiBoard for `workspace`, the directory every file route is confined to.
 
@@ -95,6 +104,9 @@ Five directories say where each kind of file is: `data_dir` the tables, `pipelin
 the workspace itself, which is a flat folder with everything in it; `serve_deployment` is where a
 deployment's layout and `dashiboard.toml` turn into these keywords. `extensions` and
 `extension_of` are the extensions loaded and what each registered, for a download to name them.
+`store` and `registry` are a plugin's `AbstractStore` and `AbstractRegistry`; without them, runs
+keep nothing beyond the request and record nothing. `row_id` is the column name DashiBoard reserves
+for its row id; a source with a column of that name is refused at load.
 """
 function launch(
         workspace::AbstractString;
@@ -108,13 +120,16 @@ function launch(
         training_dir::AbstractString = workspace,
         parser::Pipelines.Parser = Pipelines.default_parser(),
         extensions::AbstractDict = Dict{String, ExtensionConfig}(),
-        extension_of::AbstractDict = Dict{String, String}()
+        extension_of::AbstractDict = Dict{String, String}(),
+        store::Maybe{AbstractStore} = nothing,
+        registry::Maybe{AbstractRegistry} = nothing,
+        row_id::AbstractString = DEFAULT_ROW_ID
     )
 
     handlers, stream_handlers, probe_handlers, scope = get_handlers(
         workspace;
         data_dir, pipeline_dir, filter_dir, model_dir, training_dir,
-        parser, extensions, extension_of,
+        parser, extensions, extension_of, store, registry, row_id,
     )
 
     return launch(handlers, stream_handlers, probe_handlers; scope, host, port, async)

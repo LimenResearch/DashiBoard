@@ -64,6 +64,24 @@ using Test
         @test df′.y == ["a", "b", "c", "d", "e", "f"]
         @test df′._name == ["test1", "test1", "test1", "test2", "test2", "test2"]
 
+        # Any relation loads as files do; its columns are checked before anything is written.
+        values = "(VALUES (3, 'c'), (1, 'a'), (2, 'b')) t(x, y)"
+        @test DataIngestion.relation_columns(repo, values) == ["x", "y"]
+        DataIngestion.load_relation(repo, values, "rel"; schema = "csv", row_number = "_id", order_by = ["x"])
+        df′ = DBInterface.execute(DataFrame, repo, "FROM csv.rel ORDER BY _id")
+        @test (df′.x, df′.y) == ([1, 2, 3], ["a", "b", "c"])
+        reserved = try DataIngestion.load_relation(repo, values, "rel"; schema = "csv", row_number = "x") catch e; e end
+        @test reserved isa DataIngestion.ColumnError && (reserved.reason, reserved.columns) == ("reserved", ["x"])
+        absent = try DataIngestion.load_relation(repo, values, "rel"; schema = "csv", row_number = "_id", order_by = ["y", "z"]) catch e; e end
+        @test absent isa DataIngestion.ColumnError && (absent.reason, absent.columns) == ("missing", ["z"])
+        @test_throws DataIngestion.ColumnError DataIngestion.load_files(repo, ["$path1.csv"]; schema = "csv", row_number = "y")
+
+        # Read as 4, 5, 6, 1, 2, 3 but numbered in the order of `x`.
+        DataIngestion.load_files(repo, ["$path2.csv", "$path1.csv"]; schema = "csv", row_number = "_id", order_by = ["x"])
+        df′ = DBInterface.execute(DataFrame, repo, "FROM csv.source ORDER BY x")
+        @test df′._id == 1:6
+        @test_throws ArgumentError DataIngestion.load_files(repo, ["$path1.csv"]; schema = "csv", order_by = ["x"])
+
         DataIngestion.load_files(repo, ["$path1.json"]; schema = "json")
         df′ = DBInterface.execute(DataFrame, repo, "FROM json.source")
         @test df′.x == [1, 2, 3]

@@ -93,6 +93,8 @@ $(list_formats()).
 Use `virtual = true` to load the data lazily as a view (especially useful for Parquet files).
 Use `filename = "some_name"` to store the parsed filename (without extension) as a new column `some_name`.
 Use `row_number = "some_name"` to store the row number as a new column `some_name`.
+Rows are numbered in the order of the columns `order_by`, in list order, when given; otherwise in
+the order they are read, which DuckDB does not guarantee.
 
 The remaining keyword arguments are forwarded to the reader for the given format.
 """
@@ -105,8 +107,13 @@ function load_files(
         virtual::Bool = false,
         filename::Maybe{AbstractString} = nothing,
         row_number::Maybe{AbstractString} = nothing,
+        order_by::AbstractVector{<:AbstractString} = String[],
         kwargs...
     )
+
+    if isnothing(row_number) && !isempty(order_by)
+        throw(ArgumentError("`order_by` orders the row number: it needs `row_number`"))
+    end
 
     # Note: we avoid parameters as otherwise we could not create views
     # due to https://github.com/duckdb/duckdb/issues/13069
@@ -118,7 +125,9 @@ function load_files(
             print(io, ", parse_filename(\"filename\", true) AS ", to_sql(Symbol(filename)))
         end
         if !isnothing(row_number)
-            print(io, ", row_number() OVER () AS ", to_sql(Symbol(row_number)))
+            print(io, ", row_number() OVER (")
+            isempty(order_by) || print(io, "ORDER BY ", join((to_sql(Symbol(c)) for c in order_by), ", "))
+            print(io, ") AS ", to_sql(Symbol(row_number)))
         end
         print(io, ";")
     end

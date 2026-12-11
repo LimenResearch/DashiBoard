@@ -665,18 +665,16 @@ function from_id_issues(registry, train::Bool, from_id)
     if isnothing(from_id)
         (train || isnothing(registry)) && return []
         return [
-            (;
-                pointer = "/from_id", reason = "required", severity = "error", found = nothing,
-                allowed = nothing, missing = ["from_id"], related = String[],
+            issue(;
+                pointer = "/from_id", reason = "required", severity = "error", missing = ["from_id"],
                 message = "an evaluation names the run to take the weights from (`from_id`)",
             ),
         ]
     end
     is_trained(registry, from_id) && return []
     return [
-        (;
+        issue(;
             pointer = "/from_id", reason = "missing", severity = "error", found = from_id,
-            allowed = nothing, missing = String[], related = String[],
             message = "no trained run has id $(from_id)",
         ),
     ]
@@ -697,9 +695,8 @@ function from_id_key_issues(registry, from_id, key::Maybe{TableKey})
     trained == current && return []
     name(cols) = isempty(cols) ? "no key" : join(cols, ", ")
     return [
-        (;
+        issue(;
             pointer = "/from_id", reason = "key_columns", severity = "warning", found = trained,
-            allowed = nothing, missing = String[], related = String[],
             message = "run $(from_id) read rows keyed by $(name(trained)); this load is keyed by $(name(current))",
         ),
     ]

@@ -186,26 +186,22 @@ function get_thunk(rp::RunPipeline)
     key = read_key(REPOSITORY[], proxy)
     key_columns = isnothing(key) ? String[] : key.key_columns
 
+    # A refusal of the document before it runs: a `pipeline` failure with the columns and the
+    # referable items, so a form marks the cards as it does for a schema failure. Thrown as built,
+    # since the pipeline routes answer through `ProbedThunk` rather than a `StructuredHandler`.
+    refuse(issues) = throw(DashiBase.StructuredException(to_config((;
+        kind = "pipeline", cols, errors = [issue.message for issue in issues], issues, referable = may_refer,
+    ))))
+
     # Before building: see `empty_group_issues` for why construction cannot report this itself.
     # The cards' own schema failures go out in the same answer (`card_schema_issues`), groups
     # first as in the document.
     empty = empty_group_issues(config.groups)
-    if !isempty(empty)
-        issues = vcat(empty, card_schema_issues(config.nodes, config.groups, cols))
-        failure = (;
-            kind = "pipeline", cols,
-            errors = [issue.message for issue in issues], issues, referable = may_refer,
-        )
-        throw(DashiBase.StructuredException(to_config(failure)))
-    end
+    isempty(empty) || refuse(vcat(empty, card_schema_issues(config.nodes, config.groups, cols)))
 
     # Here rather than at construction so the probe reports it too.
     from_id_refused = from_id_issues(REGISTRY[], train, rp.from_id)
-    if !isempty(from_id_refused)
-        errors = [issue.message for issue in from_id_refused]
-        failure = (; kind = "pipeline", cols, errors, issues = from_id_refused, referable = may_refer)
-        throw(DashiBase.StructuredException(to_config(failure)))
-    end
+    isempty(from_id_refused) || refuse(from_id_refused)
 
     # Running is the one step nothing static can vet. The probe answers everything that can be
     # known from the document alone, so what reaches here is a fault of the *data* — PCA asked for
@@ -224,12 +220,7 @@ function get_thunk(rp::RunPipeline)
     # Weights are set by position: an evaluation of a trained run evaluates that run's cards.
     if !isnothing(rp.trained) && !same_cards(pipeline, rp.trained, cols)
         message = "the pipeline differs from the one run $(rp.from_id) trained; send `from_id` alone to use it"
-        issue = (;
-            pointer = "/nodes", reason = "trained", severity = "error", found = nothing,
-            allowed = nothing, missing = String[], related = String[], message,
-        )
-        failure = (; kind = "pipeline", cols, errors = [message], issues = [issue], referable = may_refer)
-        throw(DashiBase.StructuredException(to_config(failure)))
+        refuse([issue(; pointer = "/nodes", reason = "trained", severity = "error", message)])
     end
 
     # Sent with every answer below, so a picker offers an item only what cannot make a loop.

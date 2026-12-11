@@ -67,13 +67,10 @@ refuse it.
 function key_issues(key::Maybe{TableKey})
     isnothing(key) && return []
     cols = join(key.key_columns, ", ")
-    issue(reason, found, message) = (;
-        pointer = "/key_columns", reason, severity = "warning", found,
-        allowed = nothing, missing = String[], related = String[], message,
-    )
+    warning(reason, found, message) = issue(; pointer = "/key_columns", reason, severity = "warning", found, message)
     issues = []
-    key.ties > 0 && push!(issues, issue("ties", key.ties, "$(key.ties) rows repeat another row's key ($(cols))"))
-    key.null > 0 && push!(issues, issue("null", key.null, "$(key.null) rows have a NULL in their key ($(cols))"))
+    key.ties > 0 && push!(issues, warning("ties", key.ties, "$(key.ties) rows repeat another row's key ($(cols))"))
+    key.null > 0 && push!(issues, warning("null", key.null, "$(key.null) rows have a NULL in their key ($(cols))"))
     return issues
 end
 
@@ -82,16 +79,12 @@ end
 
 Refuse a source that already has a column named as the row id. Loaded, DuckDB would keep the
 source's column under that name and rename the row id, and every join would silently use the
-source's values.
+source's values. Thrown as a `RefusedError`: the route's `StructuredHandler` answers it, with its
+kind.
 """
 function refuse_reserved(cols::AbstractVector{<:AbstractString}, pointer::AbstractString)
     id_var = ID_VAR[]
     id_var in cols || return
     message = "column `$(id_var)` is reserved by DashiBoard; rename it before loading"
-    issue = (;
-        pointer, reason = "reserved", severity = "error", found = id_var,
-        allowed = nothing, missing = String[], related = String[], message,
-    )
-    failure = (; kind = "load", errors = [message], issues = [issue])
-    throw(DashiBase.StructuredException(to_config(failure)))
+    throw(RefusedError([issue(; pointer, reason = "reserved", severity = "error", found = id_var, message)]))
 end

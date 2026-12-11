@@ -2,7 +2,7 @@ module DataIngestion
 
 export Filter, ListFilter, IntervalFilter
 
-public is_supported, acceptable_paths, data_path, load_files, summarize, VariableSummary, select, selection_query
+public is_supported, is_writable, writer_options, acceptable_paths, data_path, load_files, summarize, VariableSummary, select, selection_query
 
 using Base.ScopedValues: @with, ScopedValue
 using Dates: Date, Time, DateTime

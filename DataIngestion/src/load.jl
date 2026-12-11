@@ -6,6 +6,15 @@ const DEFAULT_READERS = Dict(
     "parquet" => parquet_reader,
 )
 
+# What `COPY` is told to write each format a table is exported to. A `tsv` is a `csv` with a tab
+# delimiter; a `txt` has no delimiter of its own, so it is read but never written.
+const DEFAULT_WRITERS = Dict(
+    "csv" => (; format = "csv"),
+    "tsv" => (; format = "csv", delimiter = "\t"),
+    "json" => (; format = "json"),
+    "parquet" => (; format = "parquet"),
+)
+
 const TABLE_NAMES = (
     source = "source",
     selection = "selection",
@@ -28,6 +37,22 @@ Denote whether a file is of one of the available formats:
 $(list_formats()).
 """
 is_supported(file::AbstractString) = haskey(DEFAULT_READERS, to_format(file))
+
+"""
+    is_writable(file::AbstractString)
+
+Denote whether a table can be exported to `file`, in one of the formats a load reads back:
+$(join(string.("- `", keys(DEFAULT_WRITERS), "`"), ",\n")).
+"""
+is_writable(file::AbstractString) = haskey(DEFAULT_WRITERS, to_format(file))
+
+"""
+    writer_options(file::AbstractString)
+
+The `COPY` options that write `file` in the format its extension names, as keywords for
+`DuckDBUtils.export_table`. Only for a file that [`is_writable`](@ref).
+"""
+writer_options(file::AbstractString) = DEFAULT_WRITERS[to_format(file)]
 
 function _acceptable_paths!(
         paths, base_dir::AbstractString, crumbs::AbstractString...;

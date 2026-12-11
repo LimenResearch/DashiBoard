@@ -132,6 +132,12 @@ DashiBoard.source_columns(::MemoryStore, repo, source) = ["x"]
 DashiBoard.load_data!(::MemoryStore, repo, source, table; schema, row_number, key_columns) = DashiBoard.DuckDBUtils.replace_table(
     repo, "SELECT range + 1 AS x, range + 1 AS $(row_number) FROM range($(source["rows"]))", table; schema
 )
+# A file destination, written as DashiBoard writes a table; this store keeps no other.
+function DashiBoard.write_outputs(::MemoryStore, repo, table, cols, destination, load)
+    path = destination["destination"]
+    DashiBoard.ExportData(; table, destination = path, options = DashiBoard.DataIngestion.writer_options(path), cols)()
+    return
+end
 
 mutable struct Recorder <: DashiBoard.AbstractRegistry
     issued::Int64
@@ -626,9 +632,10 @@ mktempdir() do ws
             "Content-Type" => "text/csv", "Content-Length" => string(ncodeunits(s)),
             "Content-Disposition" => "attachment; filename=\"processed-data.csv\"",
         )
+        # Every column but the row id, as `export-table` writes the same table.
         l1, l2 = Iterators.take(eachsplit(s, '\n'), 2)
-        @test l1 == "No,year,month,day,hour,pm2.5,DEWP,TEMP,PRES,cbwd,Iws,Is,Ir,_id,_percentile_partition,_tiled_partition"
-        @test l2 == "8761,2011,1,1,0,NA,-21,-9,1033.0,NW,570.41,0,0,8761,1,1"
+        @test l1 == "No,year,month,day,hour,pm2.5,DEWP,TEMP,PRES,cbwd,Iws,Is,Ir,_percentile_partition,_tiled_partition"
+        @test l2 == "8761,2011,1,1,0,NA,-21,-9,1033.0,NW,570.41,0,0,1,1"
 
         path = joinpath(data_dir, "rows.json")
         params = JSON.parsefile(joinpath(@__DIR__, "static", "fetch.json"))
@@ -683,6 +690,19 @@ mktempdir() do ws
         @test string.(propertynames(written)) == names
         @test haskey(post("export-table", Dict("path" => "../selection.csv")), "error")
         @test haskey(post("export-table", Dict("path" => "selection.xlsx")), "error")
+        # A `txt` is read but has no delimiter of its own to be written with.
+        txt = only(post("export-table", Dict("path" => "out/selection.txt"))["error"]["data"]["issues"])
+        @test (txt["pointer"], txt["reason"]) == ("/path", "format")
+        # A `tsv` is written tab-delimited, and loads again.
+        @test haskey(post("export-table", Dict("path" => "out/selection.tsv")), "result")
+        tsv = joinpath(data_dir, "out", "selection.tsv")
+        @test first(eachline(tsv)) == join(names, '\t')
+        reloaded = DBInterface.execute(DataFrame, repo, "FROM read_csv('$(tsv)')")
+        @test string.(propertynames(reloaded)) == names && nrow(reloaded) == nrow(written)
+        # An existing file is kept unless the request says to replace it.
+        exists = only(post("export-table", Dict("path" => "out/selection.tsv"))["error"]["data"]["issues"])
+        @test (exists["pointer"], exists["reason"]) == ("/path", "exists")
+        @test haskey(post("export-table", Dict("path" => "out/selection.tsv", "overwrite" => true)), "result")
         rm(joinpath(data_dir, "out"); recursive = true)
     end
 
@@ -1285,6 +1305,28 @@ mktempdir() do ws
         run = spost("get-run", Dict("run_id" => 1))["result"]
         @test (run["run_id"], run["trained"], run["nodes"]) == (1, true, upto(5)["nodes"])
         @test spost("get-run", Dict("run_id" => 99))["error"]["data"]["kind"] == "run"
+    end
+
+    # Where a run's outputs go: a file in the data directory, checked in the probe and written by
+    # the store after the run, with the load's key, the columns read and written, and the row id
+    # standing in for a missing key.
+    @testset "a run writes its outputs" begin
+        to(path, extra...) = merge(upto(5), Dict("destination" => Dict("destination" => path, extra...)))
+        for path in ("../x.csv", "/tmp/x.csv")
+            outside = only(sprobe("train-evaluate-pipeline", to(path))["error"]["data"]["issues"])
+            @test (outside["pointer"], outside["reason"]) == ("/destination", "outside")
+        end
+        nostore = only(post_probe("train-evaluate-pipeline", to("runs/x.csv"))["error"]["data"]["issues"])
+        @test (nostore["pointer"], nostore["reason"]) == ("/destination", "store")
+
+        ran = spost("train-evaluate-pipeline", to("runs/x.csv"))
+        @test haskey(ran, "result")
+        written = DBInterface.execute(DataFrame, DashiBoard.REPOSITORY[], "FROM read_csv('$(joinpath(data_dir, "runs", "x.csv"))')")
+        @test string.(propertynames(written)) == ["x", "x_rescaled", "_id"]
+        exists = only(sprobe("train-evaluate-pipeline", to("runs/x.csv"))["error"]["data"]["issues"])
+        @test (exists["pointer"], exists["reason"]) == ("/destination", "exists")
+        @test haskey(sprobe("train-evaluate-pipeline", to("runs/x.csv", "overwrite" => true)), "result")
+        rm(joinpath(data_dir, "runs"); recursive = true)
     end
 
     # A source only the store reads loads like a file; without a store it is refused.

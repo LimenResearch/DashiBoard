@@ -8,7 +8,7 @@ it can read. Set one with the `store` keyword of `get_handlers`; without one, we
 as the request and only files load.
 
 Subtypes must implement [`save_weights`](@ref), [`load_weights!`](@ref),
-[`source_columns`](@ref) and [`load_data!`](@ref).
+[`source_columns`](@ref), [`load_data!`](@ref) and [`write_outputs`](@ref).
 """
 abstract type AbstractStore end
 
@@ -55,3 +55,19 @@ id column, numbered in the order of `key_columns`, as `DataIngestion.load_files`
 default.
 """
 function load_data! end
+
+"""
+    write_outputs(
+        store::AbstractStore, repository::Repository, table::TableConfig, cols::AbstractVector{<:AbstractString},
+        destination::StringDict, load::Maybe{LoadRecord}
+    )
+
+Write the columns `cols` of the run's `table` to `destination`, after the run and before it is
+recorded. `destination` is the request's, checked (see [`output_destination`](@ref)): a file's
+`"destination"` is an absolute path in the data directory, its folder made, and nothing is there
+unless the request said `overwrite`; written with `DataIngestion.writer_options`. Any other
+destination is the store's to read, with `load`, the record of the table the run read, to say
+where its source is. Without a store, a request with a destination is refused in the probe, so
+there is no default.
+"""
+function write_outputs end

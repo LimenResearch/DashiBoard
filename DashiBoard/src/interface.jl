@@ -147,8 +147,8 @@ end
 
 A run of `pipeline` over `table`. `from_id` names the run whose weights this one starts from,
 evaluated as trained there or trained further; `trained` is that run's pipeline, which `pipeline`
-must match, card for card, since weights are set by position. `destination` is where a registry
-exports the run's outputs, passed to it unread.
+must match, card for card, since weights are set by position. `destination` is where the run's
+outputs are written, by the store (see [`output_destination`](@ref)).
 """
 @kwarg struct RunPipeline
     table::TableConfig
@@ -201,6 +201,12 @@ function get_thunk(rp::RunPipeline)
     # Here rather than at construction so the probe reports it too.
     from_id_refused = from_id_issues(REGISTRY[], train, rp.from_id)
     isempty(from_id_refused) || refuse(from_id_refused)
+    # The same for where the outputs go: the run asks again just before it writes.
+    try
+        output_destination(rp.destination, key)
+    catch exception
+        exception isa RefusedError ? refuse(exception.issues) : rethrow()
+    end
 
     # Running is the one step nothing static can vet. The probe answers everything that can be
     # known from the document alone, so what reaches here is a fault of the *data* — PCA asked for
@@ -326,14 +332,22 @@ function get_thunk(rp::RunPipeline)
     end
 end
 
+"""
+    ExportData(; table, destination, options, cols = nothing)
+
+Write the columns `cols` of `table` to the file `destination`, with the `COPY` options `options`
+(see `DataIngestion.writer_options`). Without `cols`, every column but the row id, which means
+nothing outside this table and would be refused when the file is loaded again.
+"""
 @kwarg struct ExportData <: ValidatedCallable
     table::TableConfig
     destination::String
-    format::String
+    options::NamedTuple
     cols::Maybe{Vector{String}} = nothing
 end
 
-function ((; table, destination, format, cols)::ExportData)()
-    q = isnothing(cols) ? From(table.table) : From(table.table) |> Select(args = Get.(cols))
-    return export_table(REPOSITORY[], q, destination; format, table.schema, use_tmp_file = false)
+function ((; table, destination, options, cols)::ExportData)()
+    names = something(cols, filter(!=(table.id_var), colnames(REPOSITORY[], table.table; table.schema)))
+    q = From(table.table) |> Select(args = Get.(names))
+    return export_table(REPOSITORY[], q, destination; options..., table.schema, use_tmp_file = false)
 end

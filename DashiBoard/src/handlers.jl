@@ -70,6 +70,53 @@ function writable(path::AbstractString)
     return path
 end
 
+"""
+    writable_destination(spec, base; what, check = identity, field = "path", pointer = "/" * field) -> String
+
+The file `spec[field]` names, as an absolute path under `base` that a client may write: the one
+preamble of every route that writes a file, and of a run's file destination. Refused, as a
+`RefusedError` with one issue at `pointer`, when the path is
+
+- `reserved`: hidden, or the workspace file (see [`writable`](@ref));
+- `outside`: absolute, or leaving `base`, which `what` names (see [`resolve_in`](@ref));
+- `exists`: an existing file, unless `spec["overwrite"]` is `true`.
+
+`check(full)` runs between the last two, for what the route itself requires of the file (its
+extension, say), and throws its own refusal. Nothing is written or made here, so the probe can
+call it: the folder is made by whoever writes.
+"""
+function writable_destination(
+        spec::AbstractDict, base::AbstractString;
+        what::AbstractString, check = identity, field::AbstractString = "path",
+        pointer::AbstractString = "/" * field
+    )
+    path = spec[field]
+    refused(reason, message) = throw(RefusedError([issue(; pointer, reason, severity = "error", found = path, message)]))
+    as_issue(f, reason) = try
+        f()
+    catch exception
+        exception isa ArgumentError ? refused(reason, exception.msg) : rethrow()
+    end
+    as_issue(() -> writable(path), "reserved")
+    full = as_issue(() -> resolve_in(base, path; what), "outside")
+    check(full)
+    (isfile(full) && get(spec, "overwrite", false) !== true) && refused("exists", "`$(path)` already exists")
+    return full
+end
+
+"""
+    table_format(pointer) -> check
+
+A `check` for [`writable_destination`](@ref): the file is one of the formats a load reads back
+(`DataIngestion.is_writable`), so a written table can be loaded to chain a pipeline on it.
+Refused with reason `format`.
+"""
+table_format(pointer::AbstractString) = function (full)
+    DataIngestion.is_writable(full) && return
+    message = "`$(basename(full))`: a table is written as one of the formats a load reads"
+    throw(RefusedError([issue(; pointer, reason = "format", severity = "error", found = basename(full), message)]))
+end
+
 # What makes a parsed file a document of the UI rather than a table: the keys `Download cards`
 # and `Download filters` write. Told by content, not by name, so the kind survives a rename and
 # a `.json` that is a real table (DataIngestion's `json_reader`) stays a table.
@@ -209,12 +256,12 @@ write_document(spec::AbstractDict) = write_document(spec, workspace_directory())
 
 function write_document(spec::AbstractDict, base::AbstractString; what = "the workspace")
     path, kind, document = spec["path"], spec["kind"], spec["document"]
-    full = resolve_in(base, writable(path); what)
-    lowercase(last(splitext(full))) == ".json" ||
-        throw(ArgumentError("documents are saved as JSON: `$(path)` does not end in .json"))
-    document_kind(document) == kind || throw(ArgumentError("this is not a $(kind) document"))
-    (isfile(full) && get(spec, "overwrite", false) !== true) &&
-        throw(ArgumentError("`$(path)` already exists"))
+    function check(full)
+        lowercase(last(splitext(full))) == ".json" ||
+            throw(ArgumentError("documents are saved as JSON: `$(path)` does not end in .json"))
+        document_kind(document) == kind || throw(ArgumentError("this is not a $(kind) document"))
+    end
+    full = writable_destination(spec, base; what, check)
     return function ()
         mkpath(dirname(full))
         write(full, JSON.json(document; pretty = true))
@@ -300,17 +347,17 @@ write_configuration(spec::AbstractDict) = write_configuration(spec, workspace_di
 
 function write_configuration(spec::AbstractDict, base::AbstractString; what = "the workspace")
     path, kind, text = spec["path"], spec["kind"], spec["text"]
-    full = resolve_in(base, writable(path); what)
-    lowercase(last(splitext(full))) == ".toml" ||
-        throw(ArgumentError("configurations are saved as TOML: `$(path)` does not end in .toml"))
-    parsed = try
-        TOML.parse(text)
-    catch err
-        throw(ArgumentError("this is not TOML: $(sprint(showerror, err))"))
+    function check(full)
+        lowercase(last(splitext(full))) == ".toml" ||
+            throw(ArgumentError("configurations are saved as TOML: `$(path)` does not end in .toml"))
+        parsed = try
+            TOML.parse(text)
+        catch err
+            throw(ArgumentError("this is not TOML: $(sprint(showerror, err))"))
+        end
+        configuration_kind(parsed) == kind || throw(ArgumentError("this is not a $(kind) configuration"))
     end
-    configuration_kind(parsed) == kind || throw(ArgumentError("this is not a $(kind) configuration"))
-    (isfile(full) && get(spec, "overwrite", false) !== true) &&
-        throw(ArgumentError("`$(path)` already exists"))
+    full = writable_destination(spec, base; what, check)
     # Written when run, not when checked, so the probe writes nothing.
     return function ()
         mkpath(dirname(full))
@@ -344,23 +391,22 @@ end
 
 The `export-table` route: write the working table of the last run (the filtered source with every
 column, and the run's outputs) to `spec["path"]` in the data directory, in the format its extension
-names, and answer `{path, columns: [{name, type}]}`. Only formats a load reads are written, so the
-file can be loaded again to chain a pipeline on these outputs. The row id is left out: it means
-nothing outside this table, and a file carrying it would be refused at load.
+names, and answer `{path, columns: [{name, type}]}`. Only formats a load reads are written (csv, tsv,
+parquet, json), so the file can be loaded again to chain a pipeline on these outputs. The row id is
+left out: it means nothing outside this table, and a file carrying it would be refused at load.
+
+Refuses as [`writable_destination`](@ref) does, at `/path`: an existing file unless `overwrite` is
+`true`, as `write-document` does.
 """
 function export_selection(spec::AbstractDict)
     path = spec["path"]
-    full = resolve_in_data_dir(writable(path))
-    DataIngestion.is_supported(full) || throw(ArgumentError("`$(path)`: a table is written as one of the formats a load reads"))
+    full = writable_destination(spec, data_directory(); what = "the data directory", check = table_format("/path"))
     table = TableConfig(table = "selection", id_var = ID_VAR[])
-    cols = filter(!=(table.id_var), colnames(REPOSITORY[], table.table))
-    export_data = ExportData(; table, destination = full, format = DataIngestion.to_format(full), cols)
+    export_data = ExportData(; table, destination = full, options = DataIngestion.writer_options(full))
     return function ()
         mkpath(dirname(full))
         export_data()
-        selected = join((DuckDBUtils.to_sql(Symbol(c)) for c in cols), ", ")
-        described = DBInterface.execute(Tables.columntable, REPOSITORY[], "DESCRIBE SELECT $(selected) FROM $(table.table);")
-        columns = [(; name, type) for (name, type) in zip(described.column_name, described.column_type)]
+        columns = filter(c -> c.name != table.id_var, DuckDBUtils.coltypes(REPOSITORY[], table.table; table.schema))
         return (; path, columns)
     end
 end
@@ -801,9 +847,82 @@ function execute_pipeline(spec::AbstractDict; train::Bool)
         # What the run's rows were loaded from, for the registry: kept on the table, so a restart
         # keeps it too.
         load = read_load_record(REPOSITORY[], src)
+        write_run_outputs(run, dst, output_columns(load, probe), load)
         record_run(REGISTRY[], run_id, select, run, probe, result, load)
         return result
     end
+end
+
+"""
+    output_columns(load::Maybe{LoadRecord}, probe) -> Vector{String}
+
+The columns a run's outputs are written with: the load's key, the columns the pipeline read and
+those it wrote. Rows are found by their key outside DashiBoard, so the row id, which means nothing
+outside this table, only stands in for a missing key.
+"""
+function output_columns(load::Maybe{LoadRecord}, probe)
+    key_columns = isnothing(load) ? String[] : load.key_columns
+    cols = union(key_columns, probe.source_vars, probe.output_vars)
+    return isempty(key_columns) ? union!(cols, [ID_VAR[]]) : cols
+end
+
+"""
+    is_file_destination(destination, load::Maybe{LoadRecord}) -> Bool
+
+Whether a run's `destination` is a file in the data directory: a run on files writes a file,
+unless its destination names a `database`; a run on a source writes a table where the source is,
+which the store alone knows.
+"""
+is_file_destination(destination::AbstractDict, load::Maybe{LoadRecord}) =
+    !haskey(destination, "database") && (isnothing(load) || isnothing(load.source))
+
+"""
+    output_destination(destination, load::Maybe{LoadRecord}) -> Maybe{StringDict}
+
+Where a run writes its outputs: `nothing` when it names none, and otherwise `destination` as the
+store is given it, a file's `"destination"` resolved to its absolute path in the data directory.
+The request names a file by its path relative to the data directory, with `overwrite` beside it.
+
+Refused, as a `RefusedError` with one issue at `/destination`, with the reasons of
+[`writable_destination`](@ref) (`reserved`, `outside`, `exists`), `format` for a file a load could
+not read back (see [`table_format`](@ref)), and `store` when no store is set to write it. Asked by
+the probe and again by the run, just before it writes.
+"""
+function output_destination(destination::Maybe{AbstractDict}, load::Maybe{LoadRecord})
+    isnothing(destination) && return nothing
+    # A run that names no destination exports nothing.
+    isempty(get(destination, "destination", "")) && return nothing
+    if isnothing(STORE[])
+        message = "a destination was named, but no store is set to write it"
+        throw(RefusedError([issue(; pointer = "/destination", reason = "store", severity = "error", message)]))
+    end
+    is_file_destination(destination, load) || return StringDict(destination)
+    full = writable_destination(
+        destination, data_directory();
+        what = "the data directory", field = "destination", pointer = "/destination",
+        check = table_format("/destination"),
+    )
+    return merge(StringDict(destination), StringDict("destination" => full))
+end
+
+"""
+    write_run_outputs(run::RunPipeline, table::TableConfig, cols, load::Maybe{LoadRecord})
+
+Write `cols` of the run's `table` to its destination, through the store's [`write_outputs`](@ref).
+The run itself succeeded, so a failure here answers as its own kind, `export`.
+"""
+function write_run_outputs(run::RunPipeline, table::TableConfig, cols::AbstractVector, load::Maybe{LoadRecord})
+    try
+        destination = output_destination(run.destination, load)
+        isnothing(destination) && return
+        is_file_destination(destination, load) && mkpath(dirname(destination["destination"]))
+        write_outputs(STORE[], REPOSITORY[], table, cols, destination, load)
+    catch exception
+        exception isa Exception || rethrow()
+        @error "the run succeeded, but its outputs could not be written" exception = (exception, catch_backtrace())
+        throw_failure(:export, exception)
+    end
+    return
 end
 
 """
@@ -872,9 +991,7 @@ It changes how those rows sort: a non-finite value reaches the sort as `NULL` â€
 in DuckDB â€” rather than as the `NaN` it used to be.
 """
 function finite_projection(repository, table::AbstractString)
-    q = "SELECT column_name, data_type FROM information_schema.columns WHERE table_name = '$(table)';"
-    (; column_name, data_type) = DBInterface.execute(Tables.columntable, repository, q)
-    args = finite_or_null.(column_name, data_type)
+    args = [finite_or_null(name, type) for (; name, type) in DuckDBUtils.coltypes(repository, table)]
     return Select(; args)
 end
 
@@ -909,12 +1026,14 @@ function fetch_data(spec::AbstractDict)
 end
 
 function get_processed_data(::AbstractDict)
+    # The name the download is saved under, whose extension says how it is written.
+    filename = "processed-data.csv"
     return function (path)
         # TODO add required format as request parameter
         # TODO: validation should be outside callable
         export_thunk = ExportData(;
             table = TableConfig(table = "selection", id_var = ID_VAR[]),
-            format = "csv", destination = path
+            options = DataIngestion.writer_options(filename), destination = path
         ) |> get_thunk
         export_thunk()
         content_type = "text/csv"
@@ -923,7 +1042,7 @@ function get_processed_data(::AbstractDict)
         headers = [
             "Content-Type" => content_type,
             "Content-Length" => content_length(writer, path),
-            "Content-Disposition" => "attachment; filename=\"processed-data.csv\"",
+            "Content-Disposition" => "attachment; filename=\"$(filename)\"",
         ]
         return headers, writer
     end

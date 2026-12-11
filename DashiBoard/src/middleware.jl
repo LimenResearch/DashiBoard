@@ -153,8 +153,9 @@ built and then died while running. That split is on which call threw, which is o
 "is this the author's mistake or ours" is not, and a field that claims to know would be guessing.
 
 A client reads the two the same way and means different things by them: a `pipeline` failure sends
-the author back to the cards, an `execution` failure back to the data. A third, `"record"`, is a
-run that succeeded but that the registry could not record.
+the author back to the cards, an `execution` failure back to the data. Two more are of a run that
+succeeded: `"export"`, its outputs could not be written to its destination, and `"record"`, the
+registry could not record it.
 """
 function failure_report(kind::Symbol, exception::Exception)
     # Four kinds of failure carry a JSON Pointer into the document, so the form can address the

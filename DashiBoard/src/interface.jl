@@ -147,8 +147,9 @@ end
     RunPipeline(; table, proxy = table, pipeline, train, from_id = nothing, destination = nothing)
 
 A run of `pipeline` over `table`. `from_id` names the run whose weights this one starts from,
-evaluated as trained there or trained further. `destination` is where a registry exports the
-run's outputs, passed to it unread.
+evaluated as trained there or trained further; `trained` is that run's pipeline, which `pipeline`
+must match, card for card, since weights are set by position. `destination` is where a registry
+exports the run's outputs, passed to it unread.
 """
 @kwarg struct RunPipeline
     table::TableConfig
@@ -157,9 +158,25 @@ run's outputs, passed to it unread.
     train::Bool
     from_id::Maybe{Int64} = nothing
     destination::Maybe{StringDict} = nothing
+    trained::Maybe{PipelineConfig} = nothing
 end
 
 @constructible RunPipeline
+
+# Whether two pipelines hold the same cards in the same order: compared parsed, so key order,
+# defaults spelled out and selectors resolving to the same columns do not count as differences.
+# Node ids are not compared, as weights are set by position.
+# A trained pipeline the columns cannot resolve is not the one that resolved.
+function same_cards(p::Pipelines.Pipeline, trained::PipelineConfig, cols)
+    q = try
+        Pipelines.Pipeline(trained.nodes, trained.groups, cols)
+    catch exception
+        exception isa Exception || rethrow()
+        return false
+    end
+    parsed(n) = (typeof(Pipelines.get_card(n)), to_config(Pipelines.get_card(n)), n.train, n.update, n.invert)
+    return length(p.nodes) == length(q.nodes) && all(parsed(m) == parsed(n) for (m, n) in zip(p.nodes, q.nodes))
+end
 
 function get_thunk(rp::RunPipeline)
     table, proxy, config, train = rp.table, rp.proxy, rp.pipeline, rp.train
@@ -204,6 +221,17 @@ function get_thunk(rp::RunPipeline)
         failure = (; build_failure(config.nodes, config.groups, exception)..., cols, referable = may_refer)
         throw(DashiBase.StructuredException(to_config(failure)))
     end
+    # Weights are set by position: an evaluation of a trained run evaluates that run's cards.
+    if !isnothing(rp.trained) && !same_cards(pipeline, rp.trained, cols)
+        message = "the pipeline differs from the one run $(rp.from_id) trained; send `from_id` alone to use it"
+        issue = (;
+            pointer = "/nodes", reason = "trained", severity = "error", found = nothing,
+            allowed = nothing, missing = String[], related = String[], message,
+        )
+        failure = (; kind = "pipeline", cols, errors = [message], issues = [issue], referable = may_refer)
+        throw(DashiBase.StructuredException(to_config(failure)))
+    end
+
     # Sent with every answer below, so a picker offers an item only what cannot make a loop.
 
     absent = Dict(Pipelines.unproduced_references(pipeline, cols))

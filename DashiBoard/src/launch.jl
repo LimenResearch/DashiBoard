@@ -36,6 +36,7 @@ function get_handlers(
     handlers["validate-card"] = StructuredHandler(validate_card, :pipeline)
     handlers["evaluate-pipeline"] = evaluate_pipeline
     handlers["train-evaluate-pipeline"] = train_evaluate_pipeline
+    handlers["get-run"] = StructuredHandler(get_run, :run)
 
     stream_handlers["bundle-pipeline"] = StructuredHandler(bundle_pipeline, :bundle)
     stream_handlers["fetch-data"] = fetch_data

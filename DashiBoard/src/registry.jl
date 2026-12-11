@@ -8,7 +8,7 @@ Supertype for what a deployment records about runs, and where it looks them up. 
 run can be named as `from_id`.
 
 Subtypes must implement [`issue_run_id`](@ref), [`is_trained`](@ref),
-[`run_key_columns`](@ref), [`log_load`](@ref), [`log_select`](@ref), [`log_train`](@ref) and
+[`run_record`](@ref), [`log_load`](@ref), [`log_select`](@ref), [`log_train`](@ref) and
 [`log_eval`](@ref).
 """
 abstract type AbstractRegistry end
@@ -36,14 +36,16 @@ function is_trained end
 is_trained(::Nothing, ::Int64) = false
 
 """
-    run_key_columns(registry::AbstractRegistry, run_id::Int64) -> Maybe{Vector{String}}
+    run_record(registry::AbstractRegistry, run_id::Int64) -> Maybe{StringDict}
 
-The `key_columns` of the load run `run_id` read, so that a run taking its weights can be warned
-when its own rows are keyed differently. `nothing` when the registry does not know the run.
+What the registry recorded of run `run_id`: its `nodes`, `groups` and `filters`, the `key_columns`
+of the load it read, whether it `trained`, and the run it took weights `from`. An evaluation
+naming it takes its pipeline from here, and is warned when its own rows are keyed otherwise.
+`nothing` when the registry does not know the run.
 """
-function run_key_columns end
+function run_record end
 
-run_key_columns(::Nothing, ::Int64) = nothing
+run_record(::Nothing, ::Int64) = nothing
 
 """
     log_load(registry::AbstractRegistry, load::Union{LoadFiles, LoadSource}, summaries::Vector{VariableSummary})

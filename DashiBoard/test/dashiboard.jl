@@ -143,12 +143,15 @@ DashiBoard.is_trained(r::Recorder, id) = (:train, id) in r.log
 DashiBoard.log_load(r::Recorder, args...) = push!(r.log, (:load,))
 DashiBoard.log_select(r::Recorder, id, args...) = push!(r.log, (:select, id))
 DashiBoard.log_train(r::Recorder, id, args...) = push!(r.log, (:train, id))
-# The key each recorded run read, as its result gives it.
-const RUN_KEYS = Dict{Int64, Vector{String}}()
-DashiBoard.run_key_columns(r::Recorder, id) = get(RUN_KEYS, id, nothing)
-function DashiBoard.log_eval(r::Recorder, id, args...)
+# What each run recorded, as `run_record` answers it.
+const RUN_RECORDS = Dict{Int64, Dict{String, Any}}()
+DashiBoard.run_record(r::Recorder, id) = get(RUN_RECORDS, id, nothing)
+function DashiBoard.log_eval(r::Recorder, id, select, run, probe, result)
     r.fail && error("the registry is down")
-    RUN_KEYS[id] = last(args).key_columns
+    RUN_RECORDS[id] = Dict(
+        "nodes" => run.pipeline.nodes, "groups" => run.pipeline.groups, "filters" => [],
+        "key_columns" => result.key_columns, "trained" => run.train, "from" => run.from_id,
+    )
     push!(r.log, (:eval, id))
 end
 
@@ -1252,6 +1255,29 @@ mktempdir() do ws
         @test (other["pointer"], other["reason"], other["found"]) == ("/from_id", "key_columns", ["x"])
         @test haskey(spost("evaluate-pipeline", evaluation), "result")
         rm(joinpath(data_dir, "ties.csv"))
+    end
+
+    # Weights are set by position, so an evaluation runs the trained run's cards: taken from the
+    # record when only `from_id` is sent, refused when the cards sent differ, accepted when they
+    # differ only in how they are written.
+    @testset "an evaluation runs the trained pipeline" begin
+        @test haskey(spost("evaluate-pipeline", Dict("from_id" => 1)), "result")
+        @test first(rescaled(), 5) == after_training
+
+        edited = deepcopy(upto(10))
+        edited["nodes"][1]["card"]["suffix"] = "z"
+        issue = only(sprobe("evaluate-pipeline", merge(edited, Dict("from_id" => 1)))["error"]["data"]["issues"])
+        @test (issue["pointer"], issue["reason"]) == ("/nodes", "trained")
+
+        spelled = deepcopy(upto(10))
+        spelled["nodes"][1]["card"]["suffix"] = "rescaled"
+        @test haskey(sprobe("evaluate-pipeline", merge(spelled, Dict("from_id" => 1))), "result")
+    end
+
+    @testset "get-run" begin
+        run = spost("get-run", Dict("run_id" => 1))["result"]
+        @test (run["run_id"], run["trained"], run["nodes"]) == (1, true, upto(5)["nodes"])
+        @test spost("get-run", Dict("run_id" => 99))["error"]["data"]["kind"] == "run"
     end
 
     # A source only the store reads loads like a file; without a store it is refused.

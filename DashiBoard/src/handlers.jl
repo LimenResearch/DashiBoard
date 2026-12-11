@@ -690,9 +690,11 @@ predictions are still made, but whoever joins them back must use this load's key
 """
 function from_id_key_issues(registry, from_id, key::Maybe{TableKey})
     isnothing(from_id) && return []
-    trained = run_key_columns(registry, from_id)
+    record = run_record(registry, from_id)
+    isnothing(record) && return []
+    trained = record["key_columns"]
     current = isnothing(key) ? String[] : key.key_columns
-    (isnothing(trained) || trained == current) && return []
+    trained == current && return []
     name(cols) = isempty(cols) ? "no key" : join(cols, ", ")
     return [
         (;
@@ -778,9 +780,17 @@ function execute_pipeline(spec::AbstractDict; train::Bool)
     src, dst = TableConfig(table = "source", id_var = ID_VAR[]), TableConfig(table = "selection", id_var = ID_VAR[])
     filters = Filter.(get(spec, "filters", []))
     select = SelectData(source = src, destination = dst, selection = SelectionConfig(; filters))
+    from_id = get(spec, "from_id", nothing)
+    # A run named by `from_id` lends its pipeline with its weights: sent without one, the run uses
+    # it; sent with one, the probe holds the two to be the same. Never its filters, which select
+    # the rows it trained on, not the rows this run is for.
+    record = isnothing(from_id) ? nothing : run_record(REGISTRY[], from_id)
+    trained = isnothing(record) ? nothing : PipelineConfig(nodes = record["nodes"], groups = record["groups"])
+    sent = haskey(spec, "nodes")
     run = RunPipeline(;
-        table = dst, proxy = src, pipeline = PipelineConfig(spec), train,
-        from_id = get(spec, "from_id", nothing), destination = get(spec, "destination", nothing),
+        table = dst, proxy = src, pipeline = sent || isnothing(trained) ? PipelineConfig(spec) : trained,
+        train, from_id, destination = get(spec, "destination", nothing),
+        trained = sent ? trained : nothing,
     )
     select_thunk, pipeline_thunk = get_thunk(select), get_thunk(run)
     probe = DashiBase.probe(pipeline_thunk)
@@ -812,6 +822,20 @@ function record_run(registry, run_id, select::SelectData, run::RunPipeline, prob
         throw_failure(:record, exception)
     end
     return
+end
+
+"""
+    get_run(spec)
+
+The `get-run` route: what the registry recorded of run `spec["run_id"]`, as
+`{run_id, nodes, groups, filters, key_columns, trained, from}`, for a client to show what an id it
+kept refers to. An id the registry does not know, or a server without one, is refused.
+"""
+function get_run(spec::AbstractDict)
+    run_id = spec["run_id"]
+    record = run_record(REGISTRY[], run_id)
+    isnothing(record) && throw(ArgumentError("no run has id $(run_id)"))
+    return () -> merge(record, StringDict("run_id" => run_id))
 end
 
 evaluate_pipeline(spec::AbstractDict) = execute_pipeline(spec; train = false)

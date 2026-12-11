@@ -139,26 +139,27 @@ function DashiBoard.write_outputs(::MemoryStore, repo, table, cols, destination,
     return
 end
 
+# `lookups` counts the `run_record` calls, which a request makes once.
 mutable struct Recorder <: DashiBoard.AbstractRegistry
     issued::Int64
     log::Vector{Any}
     fail::Bool
+    lookups::Int64
 end
 DashiBoard.issue_run_id(r::Recorder) = r.issued += 1
-DashiBoard.is_trained(r::Recorder, id) = (:train, id) in r.log
-DashiBoard.log_select(r::Recorder, id, args...) = push!(r.log, (:select, id))
-DashiBoard.log_train(r::Recorder, id, args...) = push!(r.log, (:train, id))
 # What each run recorded, as `run_record` answers it, and the record of the load it read.
-const RUN_RECORDS = Dict{Int64, Dict{String, Any}}()
+const RUN_RECORDS = Dict{Int64, DashiBoard.RunRecord}()
 const RUN_LOADS = Dict{Int64, Any}()
-DashiBoard.run_record(r::Recorder, id) = get(RUN_RECORDS, id, nothing)
-function DashiBoard.log_eval(r::Recorder, id, select, run, probe, result, load)
+function DashiBoard.run_record(r::Recorder, id)
+    r.lookups += 1
+    return get(RUN_RECORDS, id, nothing)
+end
+function DashiBoard.log_eval(r::Recorder, id, select, run, probe, result, load; trained)
     r.fail && error("the registry is down")
     isnothing(load) && error("the table has no load record; reload it")
     RUN_LOADS[id] = load
-    RUN_RECORDS[id] = Dict(
-        "nodes" => run.pipeline.nodes, "groups" => run.pipeline.groups, "filters" => [],
-        "key_columns" => result.key_columns, "trained" => run.train, "from" => run.from_id,
+    RUN_RECORDS[id] = DashiBoard.RunRecord(;
+        run.pipeline, result.key_columns, trained, from = run.from_id,
     )
     push!(r.log, (:eval, id))
 end
@@ -1218,11 +1219,9 @@ mktempdir() do ws
     end
 
     # What a plugin sees: a store keeping weights between requests, a registry recording each step
-    # under the run's id, and callback lists following the run. Last, as it loads tables of its own.
-    trained = Channel{Any}(Inf)
-    callbacks = DashiBoard.Callbacks(train = [(id, node) -> put!(trained, (:a, id)), (id, node) -> put!(trained, (:b, id))])
-    store, registry = MemoryStore(Dict()), Recorder(0, [], false)
-    _handlers, _, _probes, _scope = DashiBoard.get_handlers(ws; data_dir, store, registry, callbacks)
+    # under the run's id. Last, as it loads tables of its own.
+    store, registry = MemoryStore(Dict()), Recorder(0, [], false, 0)
+    _handlers, _, _probes, _scope = DashiBoard.get_handlers(ws; data_dir, store, registry)
     spost, sprobe = caller(_handlers, _scope), caller(_probes, _scope)
 
     write(joinpath(data_dir, "store.csv"), "x\n" * join(1:10, "\n") * "\n")
@@ -1241,13 +1240,8 @@ mktempdir() do ws
         @test resp["result"]["run_id"] == 1
         # One id for the whole run, issued when it ran; a load belongs to no run, and the run is
         # given the record kept on the table it was loaded into.
-        @test registry.log == [(:select, 1), (:train, 1), (:eval, 1)]
+        @test registry.log == [(:eval, 1)]
         @test RUN_LOADS[1].files == [joinpath(data_dir, "store.csv")]
-    end
-
-    @testset "callbacks follow the run" begin
-        @test sort!([take!(trained), take!(trained)]) == [(:a, 1), (:b, 1)]
-        @test !isready(trained)
     end
 
     # Evaluated on twice the rows with run 1's weights: the first five rescale exactly as they did
@@ -1264,6 +1258,16 @@ mktempdir() do ws
         unknown = only(sprobe("evaluate-pipeline", merge(upto(10), Dict("from_id" => 99)))["error"]["data"]["issues"])
         @test unknown["pointer"] == "/from_id"
         @test unknown["reason"] == "missing"
+
+        # Without a store no weights can be loaded, so none are named; and a run trained without
+        # one kept none, so it is recorded as not trained.
+        _nostore, _, _nostore_probes, _nostore_scope = DashiBoard.get_handlers(ws; data_dir, registry)
+        npost, nprobe = caller(_nostore, _nostore_scope), caller(_nostore_probes, _nostore_scope)
+        nostore = only(nprobe("evaluate-pipeline", merge(upto(10), Dict("from_id" => 1)))["error"]["data"]["issues"])
+        @test (nostore["pointer"], nostore["reason"]) == ("/from_id", "store")
+        unkept = npost("train-evaluate-pipeline", upto(5))["result"]["run_id"]
+        @test !RUN_RECORDS[unkept].trained
+        @test only(sprobe("evaluate-pipeline", merge(upto(10), Dict("from_id" => unkept)))["error"]["data"]["issues"])["reason"] == "missing"
     end
 
     # The key reaches the run: its shortfalls are warned about in the probe without stopping the
@@ -1288,6 +1292,10 @@ mktempdir() do ws
     # record when only `from_id` is sent, refused when the cards sent differ, accepted when they
     # differ only in how they are written.
     @testset "an evaluation runs the trained pipeline" begin
+        # The probe asks the registry once, for the record everything about `from_id` comes from.
+        lookups = registry.lookups
+        @test haskey(sprobe("evaluate-pipeline", merge(upto(10), Dict("from_id" => 1))), "result")
+        @test registry.lookups == lookups + 1
         @test haskey(spost("evaluate-pipeline", Dict("from_id" => 1)), "result")
         @test first(rescaled(), 5) == after_training
 

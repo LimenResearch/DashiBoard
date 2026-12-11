@@ -7,8 +7,7 @@ public init_workspace, provenance, install_deployment, serve_deployment
 
 # What a plugin subtypes and extends, and the scoped values its instances are set in.
 public AbstractStore, STORE, save_weights, load_weights!, load_data!, source_columns, write_outputs
-public AbstractRegistry, REGISTRY, issue_run_id, is_trained, run_record, log_select, log_train, log_eval, LoadRecord
-public Callbacks
+public AbstractRegistry, REGISTRY, issue_run_id, run_record, log_eval, LoadRecord, RunRecord
 
 using Base: Fix1
 
@@ -82,7 +81,6 @@ const EXTENSION_OF = ScopedValue(Dict{String, String}())
 
 include("store.jl")
 include("registry.jl")
-include("callbacks.jl")
 include("workspace.jl")
 include("interface.jl")
 include("key.jl")

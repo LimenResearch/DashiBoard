@@ -701,13 +701,15 @@ function empty_group_issues(groups::AbstractDict)
 end
 
 """
-    from_id_issues(registry, train::Bool, from_id) -> Vector
+    from_id_issues(registry, train::Bool, from_id, from::Maybe{RunRecord}) -> Vector
 
 The run whose weights this one uses. With a registry, an evaluation without training names it:
-there are none in the request otherwise. When named, it is a run the registry recorded as trained.
-Asked by the probe and by the run alike.
+there are none in the request otherwise. When named, a store must be set to load its weights
+(reason `store`), and `from`, what the registry recorded of it, must say it was trained (reason
+`missing` when it does not, or the registry does not know the run). `registry` is only asked
+whether it is set: the record was fetched once, with the request.
 """
-function from_id_issues(registry, train::Bool, from_id)
+function from_id_issues(registry, train::Bool, from_id, from::Maybe{RunRecord})
     if isnothing(from_id)
         (train || isnothing(registry)) && return []
         return [
@@ -717,7 +719,15 @@ function from_id_issues(registry, train::Bool, from_id)
             ),
         ]
     end
-    is_trained(registry, from_id) && return []
+    if isnothing(STORE[])
+        return [
+            issue(;
+                pointer = "/from_id", reason = "store", severity = "error", found = from_id,
+                message = "run $(from_id) was named, but no store is set to load its weights",
+            ),
+        ]
+    end
+    !isnothing(from) && from.trained && return []
     return [
         issue(;
             pointer = "/from_id", reason = "missing", severity = "error", found = from_id,
@@ -727,16 +737,14 @@ function from_id_issues(registry, train::Bool, from_id)
 end
 
 """
-    from_id_key_issues(registry, from_id, key::Maybe{LoadRecord}) -> Vector
+    from_id_key_issues(from_id, from::Maybe{RunRecord}, key::Maybe{LoadRecord}) -> Vector
 
-A warning when the run named by `from_id` read rows keyed by other columns than this load's: its
-predictions are still made, but whoever joins them back must use this load's key.
+A warning when `from`, the run named by `from_id`, read rows keyed by other columns than this
+load's: its predictions are still made, but whoever joins them back must use this load's key.
 """
-function from_id_key_issues(registry, from_id, key::Maybe{LoadRecord})
-    isnothing(from_id) && return []
-    record = run_record(registry, from_id)
-    isnothing(record) && return []
-    trained = record["key_columns"]
+function from_id_key_issues(from_id, from::Maybe{RunRecord}, key::Maybe{LoadRecord})
+    isnothing(from) && return []
+    trained = from.key_columns
     current = isnothing(key) ? String[] : key.key_columns
     trained == current && return []
     name(cols) = isempty(cols) ? "no key" : join(cols, ", ")
@@ -826,14 +834,13 @@ function execute_pipeline(spec::AbstractDict; train::Bool)
     from_id = get(spec, "from_id", nothing)
     # A run named by `from_id` lends its pipeline with its weights: sent without one, the run uses
     # it; sent with one, the probe holds the two to be the same. Never its filters, which select
-    # the rows it trained on, not the rows this run is for.
-    record = isnothing(from_id) ? nothing : run_record(REGISTRY[], from_id)
-    trained = isnothing(record) ? nothing : PipelineConfig(nodes = record["nodes"], groups = record["groups"])
+    # the rows it trained on, not the rows this run is for. This is the request's one registry
+    # lookup: the probe and the run check `from_id` against it.
+    from = isnothing(from_id) ? nothing : run_record(REGISTRY[], from_id)
     sent = haskey(spec, "nodes")
     run = RunPipeline(;
-        table = dst, proxy = src, pipeline = sent || isnothing(trained) ? PipelineConfig(spec) : trained,
-        train, from_id, destination = get(spec, "destination", nothing),
-        trained = sent ? trained : nothing,
+        table = dst, proxy = src, pipeline = sent || isnothing(from) ? PipelineConfig(spec) : from.pipeline,
+        train, from_id, destination = get(spec, "destination", nothing), from,
     )
     select_thunk, pipeline_thunk = get_thunk(select), get_thunk(run)
     probe = DashiBase.probe(pipeline_thunk)
@@ -841,8 +848,6 @@ function execute_pipeline(spec::AbstractDict; train::Bool)
         # Issued only when the run starts: the probe builds this request on every edit.
         run_id = issue_run_id(REGISTRY[])
         select_thunk()
-        log_select(REGISTRY[], run_id, select)
-        RunCallback(SELECT_CALLBACK[], run_id)()
         result = pipeline_thunk(run_id)
         # What the run's rows were loaded from, for the registry: kept on the table, so a restart
         # keeps it too.
@@ -928,13 +933,14 @@ end
 """
     record_run(registry, run_id, select::SelectData, run::RunPipeline, probe, result::Result, load::Maybe{LoadRecord})
 
-Record a finished run: `log_train` if it trained, then `log_eval`. The run itself succeeded, so a
-failure here answers as its own kind, `record`.
+Record a finished run with [`log_eval`](@ref). It is recorded as trained only if it trained and
+a store kept its weights, as a later run naming it loads them from the store. The run itself
+succeeded, so a failure here answers as its own kind, `record`.
 """
 function record_run(registry, run_id, select::SelectData, run::RunPipeline, probe, result::Result, load::Maybe{LoadRecord})
     try
-        run.train && log_train(registry, run_id, run)
-        log_eval(registry, run_id, select, run, probe, result, load)
+        trained = run.train && !isnothing(STORE[])
+        log_eval(registry, run_id, select, run, probe, result, load; trained)
     catch exception
         exception isa Exception || rethrow()
         @error "run $(run_id) succeeded, but the registry could not record it" exception = (exception, catch_backtrace())
@@ -954,7 +960,11 @@ function get_run(spec::AbstractDict)
     run_id = spec["run_id"]
     record = run_record(REGISTRY[], run_id)
     isnothing(record) && throw(ArgumentError("no run has id $(run_id)"))
-    return () -> merge(record, StringDict("run_id" => run_id))
+    (; pipeline, filters, key_columns, trained, from) = record
+    return () -> StringDict(
+        "run_id" => run_id, "nodes" => pipeline.nodes, "groups" => pipeline.groups,
+        "filters" => filters, "key_columns" => key_columns, "trained" => trained, "from" => from,
+    )
 end
 
 evaluate_pipeline(spec::AbstractDict) = execute_pipeline(spec; train = false)

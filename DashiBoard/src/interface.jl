@@ -118,6 +118,31 @@ end
 @constructible PipelineConfig
 
 """
+    struct RunRecord
+        pipeline::PipelineConfig
+        filters::Vector{StringDict}
+        key_columns::Vector{String}
+        trained::Bool
+        from::Maybe{Int64}
+    end
+
+What a registry recorded of a run, as [`run_record`](@ref) answers it: the `pipeline` it ran, the
+`filters` that selected its rows, the `key_columns` of the load it read, whether its weights were
+kept (`trained`), and the run it took weights `from`. A later run naming it as `from_id` is
+checked and built from this alone. Defined here rather than in `registry.jl`, as it holds a
+`PipelineConfig` and a `RunPipeline` holds it.
+"""
+@kwarg struct RunRecord
+    pipeline::PipelineConfig
+    filters::Vector{StringDict} = StringDict[]
+    key_columns::Vector{String} = String[]
+    trained::Bool
+    from::Maybe{Int64} = nothing
+end
+
+@constructible RunRecord
+
+"""
     struct Result
         summaries::Vector{VariableSummary}
         visualization::String
@@ -143,11 +168,11 @@ end
 @constructible Result
 
 """
-    RunPipeline(; table, proxy = table, pipeline, train, from_id = nothing, destination = nothing)
+    RunPipeline(; table, proxy = table, pipeline, train, from_id = nothing, destination = nothing, from = nothing)
 
 A run of `pipeline` over `table`. `from_id` names the run whose weights this one starts from,
-evaluated as trained there or trained further; `trained` is that run's pipeline, which `pipeline`
-must match, card for card, since weights are set by position. `destination` is where the run's
+evaluated as trained there or trained further; `from` is what the registry recorded of that run,
+fetched once per request, `nothing` when it does not know it. `destination` is where the run's
 outputs are written, by the store (see [`output_destination`](@ref)).
 """
 @kwarg struct RunPipeline
@@ -157,7 +182,7 @@ outputs are written, by the store (see [`output_destination`](@ref)).
     train::Bool
     from_id::Maybe{Int64} = nothing
     destination::Maybe{StringDict} = nothing
-    trained::Maybe{PipelineConfig} = nothing
+    from::Maybe{RunRecord} = nothing
 end
 
 @constructible RunPipeline
@@ -199,7 +224,7 @@ function get_thunk(rp::RunPipeline)
     isempty(empty) || refuse(vcat(empty, card_schema_issues(config.nodes, config.groups, cols)))
 
     # Here rather than at construction so the probe reports it too.
-    from_id_refused = from_id_issues(REGISTRY[], train, rp.from_id)
+    from_id_refused = from_id_issues(REGISTRY[], train, rp.from_id, rp.from)
     isempty(from_id_refused) || refuse(from_id_refused)
     # The same for where the outputs go: the run asks again just before it writes.
     try
@@ -222,8 +247,9 @@ function get_thunk(rp::RunPipeline)
         failure = (; build_failure(config.nodes, config.groups, exception)..., cols, referable = may_refer)
         throw(DashiBase.StructuredException(to_config(failure)))
     end
-    # Weights are set by position: an evaluation of a trained run evaluates that run's cards.
-    if !isnothing(rp.trained) && !same_cards(pipeline, rp.trained, cols)
+    # Weights are set by position: an evaluation of a trained run evaluates that run's cards, the
+    # recorded ones or, if the request sent its own, the same ones.
+    if !isnothing(rp.from) && !same_cards(pipeline, rp.from.pipeline, cols)
         message = "the pipeline differs from the one run $(rp.from_id) trained; send `from_id` alone to use it"
         refuse([issue(; pointer = "/nodes", reason = "trained", severity = "error", message)])
     end
@@ -277,7 +303,7 @@ function get_thunk(rp::RunPipeline)
     # before what merely deserves a look.
     issues = vcat(
         unproduced_issues, unfit, overwrite_warnings(pipeline, cols),
-        key_issues(key), from_id_key_issues(REGISTRY[], rp.from_id, key),
+        key_issues(key), from_id_key_issues(rp.from_id, rp.from, key),
     )
     probe = (;
         cols,
@@ -301,16 +327,12 @@ function get_thunk(rp::RunPipeline)
     return ProbedThunk(probe) do run_id
         return try
             isnothing(rp.from_id) || load_weights!(STORE[], rp.from_id, pipeline.nodes)
-            train_callback, eval_callback = RunCallback(TRAIN_CALLBACK[], run_id), RunCallback(EVAL_CALLBACK[], run_id)
             if train
-                Pipelines.train_evaljoin!(
-                    REPOSITORY[], pipeline, table.table, table.id_var;
-                    train_callback, eval_callback, table.schema
-                )
+                Pipelines.train_evaljoin!(REPOSITORY[], pipeline, table.table, table.id_var; table.schema)
                 # After evaluation, not per node as each trains: evaluating replaces a node's state.
                 isnothing(run_id) || save_weights(STORE[], run_id, pipeline.nodes)
             else
-                Pipelines.evaljoin(REPOSITORY[], pipeline, table.table, table.id_var; eval_callback, table.schema)
+                Pipelines.evaljoin(REPOSITORY[], pipeline, table.table, table.id_var; table.schema)
             end
             # FIXME: this signature should include table, schema and id_var
             report = Pipelines.report(REPOSITORY[], pipeline.nodes)

@@ -99,8 +99,7 @@ end
 function get_handlers(
         m::Module, workspace::AbstractString, config::WorkspaceConfig = read_workspace_file(workspace);
         store::Maybe{AbstractStore} = nothing,
-        registry::Maybe{AbstractRegistry} = nothing,
-        callbacks::Callbacks = Callbacks()
+        registry::Maybe{AbstractRegistry} = nothing
     )
     (; directories, extensions) = config
 
@@ -119,7 +118,7 @@ function get_handlers(
     return get_handlers(
         abspath(workspace);
         data_dir, pipeline_dir, filter_dir, model_dir, training_dir,
-        parser, extensions, extension_of, store, registry, callbacks, id_var = config.row_id
+        parser, extensions, extension_of, store, registry, id_var = config.row_id
     )
 end
 
@@ -127,11 +126,10 @@ function launch(
         m::Module, workspace::AbstractString, config::WorkspaceConfig = read_workspace_file(workspace);
         async::Bool = false,
         store::Maybe{AbstractStore} = nothing,
-        registry::Maybe{AbstractRegistry} = nothing,
-        callbacks::Callbacks = Callbacks()
+        registry::Maybe{AbstractRegistry} = nothing
     )
 
-    handlers, stream_handlers, probe_handlers, scope = get_handlers(m, workspace, config; store, registry, callbacks)
+    handlers, stream_handlers, probe_handlers, scope = get_handlers(m, workspace, config; store, registry)
     (; host, port) = config.server
     return launch(handlers, stream_handlers, probe_handlers; scope, host, port, async)
 end

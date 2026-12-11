@@ -315,6 +315,18 @@ end
     R = dbscan([train_df.TEMP train_df.PRES]', 0.02; metric = Pipelines.Cityblock())
     @test assignments(R) == df.dbcbcluster
 
+    # weights and min_weight reach the dbscan fit
+    card = Pipelines.Card(d["dbscanWeighted"])
+    node = Node(card)
+    Pipelines.train_evaljoin!(repo, node, "selection" => "clustering", "No")
+    df = DBInterface.execute(DataFrame, repo, "FROM clustering")
+    train_df = DBInterface.execute(DataFrame, repo, "FROM selection")
+    X = [train_df.TEMP train_df.PRES]'
+    R = dbscan(X, 0.02; weights = train_df.Iws, min_weight = 5.0)
+    @test assignments(R) == df.dbwcluster
+    # the weights are load-bearing: unweighted dbscan partitions differently
+    @test assignments(dbscan(X, 0.02)) != df.dbwcluster
+
     # affinity propagation builds a dense N×N similarity matrix: test on a
     # small table, deduplicated so that the fit converges (identical points
     # receive identical messages and can keep oscillating)

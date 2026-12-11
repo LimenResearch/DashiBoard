@@ -56,6 +56,17 @@
       "radius": 0.02
     }
   },
+  "dbscanWeighted": {
+    "type": "cluster",
+    "inputs": ["TEMP", "PRES"],
+    "weights": "Iws",
+    "output": "dbwcluster",
+    "method": {
+      "type": "dbscan",
+      "radius": 0.02,
+      "min_weight": 5.0
+    }
+  },
   "nonMinkowski": {
     "type": "cluster",
     "inputs": ["TEMP", "PRES"],

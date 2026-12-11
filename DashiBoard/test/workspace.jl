@@ -20,7 +20,14 @@ using HTTP: HTTP
     @test r.row_id == "rid"
     @test r.server.host == "127.0.0.1"
     @test r.server.port == 9000
-    @test r.extensions == Dict("TestExtension" => DashiBoard.ExtensionConfig(is_plugin = true))
+    @test r.extensions["TestExtension"].is_plugin
+    @test r.extensions["TestExtension"].options == Dict("directory" => "runs")
+
+    # A misspelt table is refused, named, rather than read as the default.
+    mktempdir() do dir
+        write(joinpath(dir, DashiBoard.WORKSPACE_FILE), "[extension]\nTestExtension = {is_plugin = true}\n")
+        @test_throws "`extension`" DashiBoard.read_workspace_file(dir)
+    end
 end
 
 @testset "launching workspace" begin
@@ -30,6 +37,9 @@ end
     try
         handlers, _, _, scope = DashiBoard.get_handlers(Extensions, WORKSPACE, CONFIG)
         @test Dict(scope)[DashiBoard.ID_VAR] == "rid"
+        # The store and the registry come from the extension that keeps runs, with its options.
+        @test Dict(scope)[DashiBoard.STORE].directory == joinpath(WORKSPACE, "runs")
+        @test Dict(scope)[DashiBoard.REGISTRY] isa DashiBoard.AbstractRegistry
 
         params = Dict("cols" => ["a"], "nodes" => String[], "groups" => String[], "include" => ["cards"])
         req = DashiBase.JSONRequest(; method = "get-card-ir", params, id = 1)

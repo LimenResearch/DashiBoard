@@ -45,6 +45,11 @@ port = 8080
 data = "data"
 ```
 
+An extension's `options` table is its own: an extension that defines `tracking(workspace, options)`
+keeps the server's runs (its store and registry), called with that table, as
+`ExperimentTracking = { options = { directory = "tracking" } }` does. At most one extension may.
+A key DashiBoard does not read, such as a misspelt table, is refused, naming it.
+
 The server can then be started with a standard `launch.jl` script:
 
 ```julia

@@ -5,7 +5,7 @@ row_id = "rid"
 port = 9000
 
 [extensions]
-TestExtension = {is_plugin = true}
+TestExtension = {is_plugin = true, options = {directory = "runs"}}
 
 [directories]
 training = "trainings"

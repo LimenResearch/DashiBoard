@@ -10,7 +10,7 @@ function get_handlers(
         extension_of::AbstractDict = Dict{String, String}(),
         store::Maybe{AbstractStore} = nothing,
         registry::Maybe{AbstractRegistry} = nothing,
-        id_var::AbstractString = "_id"
+        row_id::AbstractString = DEFAULT_ROW_ID
     )
 
     handlers, stream_handlers = StringDict(), StringDict()
@@ -53,7 +53,7 @@ function get_handlers(
         EXTENSION_OF => extension_of,
         STORE => store,
         REGISTRY => registry,
-        ID_VAR => id_var,
+        ID_VAR => row_id,
     )
 
     return handlers, stream_handlers, DashiBase.probe_handlers(handlers), scope
@@ -95,7 +95,7 @@ function launch(
 end
 
 """
-    launch(workspace; host, port, async, data_dir, pipeline_dir, filter_dir, model_dir, training_dir, parser, store, registry, id_var)
+    launch(workspace; host, port, async, data_dir, pipeline_dir, filter_dir, model_dir, training_dir, parser, store, registry, row_id)
 
 Serve DashiBoard for `workspace`, the directory every file route is confined to.
 
@@ -105,8 +105,8 @@ the workspace itself, which is a flat folder with everything in it; `serve_deplo
 deployment's layout and `dashiboard.toml` turn into these keywords. `extensions` and
 `extension_of` are the extensions loaded and what each registered, for a download to name them.
 `store` and `registry` are a plugin's `AbstractStore` and `AbstractRegistry`; without them, runs
-keep nothing beyond the request and record nothing. `id_var` is the column name DashiBoard reserves for its row id; a source with a
-column of that name is refused at load.
+keep nothing beyond the request and record nothing. `row_id` is the column name DashiBoard reserves
+for its row id; a source with a column of that name is refused at load.
 """
 function launch(
         workspace::AbstractString;
@@ -123,13 +123,13 @@ function launch(
         extension_of::AbstractDict = Dict{String, String}(),
         store::Maybe{AbstractStore} = nothing,
         registry::Maybe{AbstractRegistry} = nothing,
-        id_var::AbstractString = "_id"
+        row_id::AbstractString = DEFAULT_ROW_ID
     )
 
     handlers, stream_handlers, probe_handlers, scope = get_handlers(
         workspace;
         data_dir, pipeline_dir, filter_dir, model_dir, training_dir,
-        parser, extensions, extension_of, store, registry, id_var,
+        parser, extensions, extension_of, store, registry, row_id,
     )
 
     return launch(handlers, stream_handlers, probe_handlers; scope, host, port, async)

@@ -341,7 +341,8 @@ mktempdir() do ws
                 path = joinpath(ws, "buffer_bundle.zip")
                 DashiBoard.bundle_pipeline(Dict("cards" => doc, "name" => "x"))(path)
                 toml = TOML.parse(zip_readentry(ZipReader(read(path)), "dashiboard.toml", String))
-                @test toml == Dict("extensions" => Dict("Fake" => Dict("is_plugin" => true)))
+                # The entry as the workspace file gives it, its `options` included.
+                @test toml == Dict("extensions" => Dict("Fake" => Dict("is_plugin" => true, "options" => Dict())))
             end
         )
     end

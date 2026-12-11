@@ -21,7 +21,10 @@ end
     training::String = "training"
 end
 
+# `row_id` is the column name DashiBoard reserves for its row id: a deployment loading tables that
+# carry their own `_id` (MongoDB exports, say) names another.
 @kwarg struct WorkspaceConfig
+    row_id::String = "_id"
     extensions::Dict{String, ExtensionConfig} = Dict{String, ExtensionConfig}()
     directories::DirectoriesConfig = DirectoriesConfig()
     server::ServerConfig = ServerConfig()
@@ -116,7 +119,7 @@ function get_handlers(
     return get_handlers(
         abspath(workspace);
         data_dir, pipeline_dir, filter_dir, model_dir, training_dir,
-        parser, extensions, extension_of, store, registry, callbacks
+        parser, extensions, extension_of, store, registry, callbacks, id_var = config.row_id
     )
 end
 

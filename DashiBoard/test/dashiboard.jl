@@ -662,6 +662,22 @@ mktempdir() do ws
         @test tbl["values"][1]["s"] == "x"
     end
 
+    # The working table of a run, written as a file a load can read again: every column
+    # but the row id, in the format the extension names.
+    @testset "export-table" begin
+        ran = post("train-evaluate-pipeline", JSON.parsefile(joinpath(@__DIR__, "static", "pipeline-groups.json")))["result"]
+        exported = post("export-table", Dict("path" => "out/selection.parquet"))["result"]
+        names = [c["name"] for c in exported["columns"]]
+        @test "TEMP" in names
+        @test !("_id" in names)
+        @test names == [c["name"] for c in ran["summaries"] if c["name"] != "_id"]
+        written = DBInterface.execute(DataFrame, repo, "FROM read_parquet('$(joinpath(data_dir, "out", "selection.parquet"))')")
+        @test string.(propertynames(written)) == names
+        @test haskey(post("export-table", Dict("path" => "../selection.csv")), "error")
+        @test haskey(post("export-table", Dict("path" => "selection.xlsx")), "error")
+        rm(joinpath(data_dir, "out"); recursive = true)
+    end
+
     @testset "validate-card" begin
         # A card checked on its own, which is what a form editing one card actually needs. No
         # document, no graph walk — and `related` gives a pointer per absent name, so the answer

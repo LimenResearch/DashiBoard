@@ -1,3 +1,6 @@
+# The row id under another name, as for tables that carry their own `_id`.
+row_id = "rid"
+
 [server]
 port = 9000
 

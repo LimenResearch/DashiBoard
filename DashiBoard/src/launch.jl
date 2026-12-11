@@ -10,7 +10,8 @@ function get_handlers(
         extension_of::AbstractDict = Dict{String, String}(),
         store::Maybe{AbstractStore} = nothing,
         registry::Maybe{AbstractRegistry} = nothing,
-        callbacks::Callbacks = Callbacks()
+        callbacks::Callbacks = Callbacks(),
+        id_var::AbstractString = "_id"
     )
 
     handlers, stream_handlers = StringDict(), StringDict()
@@ -30,6 +31,7 @@ function get_handlers(
 
     handlers["load-files"] = StructuredHandler(load_files, :load)
     handlers["load-source"] = StructuredHandler(load_source, :load)
+    handlers["export-table"] = StructuredHandler(export_selection, :export)
     handlers["get-card-ir"] = get_card_ir
     handlers["validate-card"] = StructuredHandler(validate_card, :pipeline)
     handlers["evaluate-pipeline"] = evaluate_pipeline
@@ -51,6 +53,7 @@ function get_handlers(
         EXTENSION_OF => extension_of,
         STORE => store,
         REGISTRY => registry,
+        ID_VAR => id_var,
         SELECT_CALLBACK => callbacks.select,
         TRAIN_CALLBACK => callbacks.train,
         EVAL_CALLBACK => callbacks.eval,
@@ -95,7 +98,7 @@ function launch(
 end
 
 """
-    launch(workspace; host, port, async, data_dir, pipeline_dir, filter_dir, model_dir, training_dir, parser, store, registry, callbacks)
+    launch(workspace; host, port, async, data_dir, pipeline_dir, filter_dir, model_dir, training_dir, parser, store, registry, callbacks, id_var)
 
 Serve DashiBoard for `workspace`, the directory every file route is confined to.
 
@@ -106,7 +109,8 @@ deployment's layout and `dashiboard.toml` turn into these keywords. `extensions`
 `extension_of` are the extensions loaded and what each registered, for a download to name them.
 `store` and `registry` are a plugin's `AbstractStore` and `AbstractRegistry`; without them, runs
 keep nothing beyond the request and record nothing. `callbacks` are the `Callbacks` that follow a
-run as it happens.
+run as it happens. `id_var` is the column name DashiBoard reserves for its row id; a source with a
+column of that name is refused at load.
 """
 function launch(
         workspace::AbstractString;
@@ -123,13 +127,14 @@ function launch(
         extension_of::AbstractDict = Dict{String, String}(),
         store::Maybe{AbstractStore} = nothing,
         registry::Maybe{AbstractRegistry} = nothing,
-        callbacks::Callbacks = Callbacks()
+        callbacks::Callbacks = Callbacks(),
+        id_var::AbstractString = "_id"
     )
 
     handlers, stream_handlers, probe_handlers, scope = get_handlers(
         workspace;
         data_dir, pipeline_dir, filter_dir, model_dir, training_dir,
-        parser, extensions, extension_of, store, registry, callbacks,
+        parser, extensions, extension_of, store, registry, callbacks, id_var,
     )
 
     return launch(handlers, stream_handlers, probe_handlers; scope, host, port, async)

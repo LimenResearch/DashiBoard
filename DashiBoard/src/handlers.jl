@@ -340,6 +340,32 @@ function load_source(spec::AbstractDict)
 end
 
 """
+    export_selection(spec)
+
+The `export-table` route: write the working table of the last run (the filtered source with every
+column, and the run's outputs) to `spec["path"]` in the data directory, in the format its extension
+names, and answer `{path, columns: [{name, type}]}`. Only formats a load reads are written, so the
+file can be loaded again to chain a pipeline on these outputs. The row id is left out: it means
+nothing outside this table, and a file carrying it would be refused at load.
+"""
+function export_selection(spec::AbstractDict)
+    path = spec["path"]
+    full = resolve_in_data_dir(writable(path))
+    DataIngestion.is_supported(full) || throw(ArgumentError("`$(path)`: a table is written as one of the formats a load reads"))
+    table = TableConfig(table = "selection", id_var = ID_VAR[])
+    cols = filter(!=(table.id_var), colnames(REPOSITORY[], table.table))
+    export_data = ExportData(; table, destination = full, format = DataIngestion.to_format(full), cols)
+    return function ()
+        mkpath(dirname(full))
+        export_data()
+        selected = join((DuckDBUtils.to_sql(Symbol(c)) for c in cols), ", ")
+        described = DBInterface.execute(Tables.columntable, REPOSITORY[], "DESCRIBE SELECT $(selected) FROM $(table.table);")
+        columns = [(; name, type) for (name, type) in zip(described.column_name, described.column_type)]
+        return (; path, columns)
+    end
+end
+
+"""
     get_card_ir(spec)
 
 The card descriptions a form is built from, in two halves: `cards`, the IR of every registered

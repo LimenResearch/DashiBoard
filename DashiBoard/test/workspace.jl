@@ -17,6 +17,7 @@ using HTTP: HTTP
         @test isdir(joinpath("static", "workspace", getproperty(r.directories, k)))
     end
 
+    @test r.row_id == "rid"
     @test r.server.host == "127.0.0.1"
     @test r.server.port == 9000
     @test r.extensions == Dict("TestExtension" => DashiBoard.ExtensionConfig(is_plugin = true))
@@ -28,6 +29,7 @@ end
 
     try
         handlers, _, _, scope = DashiBoard.get_handlers(Extensions, WORKSPACE, CONFIG)
+        @test Dict(scope)[DashiBoard.ID_VAR] == "rid"
 
         params = Dict("cols" => ["a"], "nodes" => String[], "groups" => String[], "include" => ["cards"])
         req = DashiBase.JSONRequest(; method = "get-card-ir", params, id = 1)

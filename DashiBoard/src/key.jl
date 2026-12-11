@@ -24,12 +24,6 @@ end
 
 @constructible LoadRecord
 
-# `key_columns` as a request gives them: absent, one column, or a list in numbering order.
-function key_columns_of(spec::AbstractDict)
-    key_columns = get(spec, "key_columns", String[])
-    return key_columns isa AbstractString ? [key_columns] : Vector{String}(key_columns)
-end
-
 # The origin of a load, as `LoadRecord` keeps it.
 load_origin(load::LoadFiles) = (; files = data_path.(load.files.files))
 load_origin(load::LoadSource) = (; load.source)
@@ -91,19 +85,4 @@ function key_issues(key::Maybe{LoadRecord})
     key.ties > 0 && push!(issues, warning("ties", key.ties, "$(key.ties) rows repeat another row's key ($(cols))"))
     key.null > 0 && push!(issues, warning("null", key.null, "$(key.null) rows have a NULL in their key ($(cols))"))
     return issues
-end
-
-"""
-    refuse_reserved(cols, pointer)
-
-Refuse a source that already has a column named as the row id. Loaded, DuckDB would keep the
-source's column under that name and rename the row id, and every join would silently use the
-source's values. Thrown as a `RefusedError`: the route's `StructuredHandler` answers it, with its
-kind.
-"""
-function refuse_reserved(cols::AbstractVector{<:AbstractString}, pointer::AbstractString)
-    id_var = ID_VAR[]
-    id_var in cols || return
-    message = "column `$(id_var)` is reserved by DashiBoard; rename it before loading"
-    throw(RefusedError([issue(; pointer, reason = "reserved", severity = "error", found = id_var, message)]))
 end

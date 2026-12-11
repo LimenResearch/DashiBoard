@@ -19,19 +19,27 @@ end
 
 @constructible TableConfig
 
+# `key_columns` as a request gives them, one column or a list in numbering order, as a list: from
+# a dict through the field's `lift`, from keywords through the positional methods below.
+key_column_list(key_columns::AbstractString) = [key_columns]
+key_column_list(key_columns) = Vector{String}(key_columns)
+
 """
     LoadFiles(; files::FilesConfig, table::TableConfig, key_columns = String[])
 
 A load of files from the data directory. `key_columns` are the columns that together identify one
 row, in the order rows are numbered; without them, rows are numbered in the order they are read.
+A request gives them as one column or a list; one column is kept as a list of one.
 """
 @kwarg struct LoadFiles <: ValidatedCallable
     files::FilesConfig
     table::TableConfig
-    key_columns::Vector{String} = String[]
+    key_columns::Vector{String} = String[] &(lift = key_column_list,)
 end
 
 @constructible LoadFiles
+
+LoadFiles(files, table, key_columns::AbstractString) = LoadFiles(files, table, key_column_list(key_columns))
 
 """
     LoadSource(; source::StringDict, table::TableConfig, key_columns = String[])
@@ -43,18 +51,42 @@ A load from a source only the store can read, an external database table say. Da
 @kwarg struct LoadSource <: ValidatedCallable
     source::StringDict
     table::TableConfig
-    key_columns::Vector{String} = String[]
+    key_columns::Vector{String} = String[] &(lift = key_column_list,)
 end
 
 @constructible LoadSource
 
+LoadSource(source, table, key_columns::AbstractString) = LoadSource(source, table, key_column_list(key_columns))
+
+# Both loads are `DataIngestion.load_relation`: files through their reader, a source through the
+# relation the store names.
 fill_table!((; files, table, key_columns)::LoadFiles) = DataIngestion.load_files(
     REPOSITORY[], data_path.(files.files), table.table;
     table.schema, row_number = table.id_var, order_by = key_columns
 )
 
-fill_table!((; source, table, key_columns)::LoadSource) =
-    load_data!(STORE[], REPOSITORY[], source, table.table; table.schema, row_number = table.id_var, key_columns)
+fill_table!((; source, table, key_columns)::LoadSource) = DataIngestion.load_relation(
+    REPOSITORY[], source_reader(STORE[], source), table.table;
+    table.schema, row_number = table.id_var, order_by = key_columns
+)
+
+# Where a request names what was loaded.
+origin_pointer(::LoadFiles) = "/files"
+origin_pointer(::LoadSource) = "/source"
+
+# A load the relation's columns refuse, before anything is written, as the issue the route answers
+# with: a column named as the row id, which DuckDB would keep while renaming the row id so every
+# join would silently use the source's values; or key columns the relation does not have.
+function column_issue(load::Union{LoadFiles, LoadSource}, (; reason, columns)::DataIngestion.ColumnError)
+    if reason == "reserved"
+        id_var = only(columns)
+        message = "column `$(id_var)` is reserved by DashiBoard; rename it before loading"
+        return issue(; pointer = origin_pointer(load), reason, severity = "error", found = id_var, message)
+    else
+        message = "key columns not in the data: $(join(columns, ", "))"
+        return issue(; pointer = "/key_columns", reason, severity = "error", found = columns, message)
+    end
+end
 
 """
     Loaded(; summaries, issues)
@@ -71,7 +103,14 @@ end
 
 function (load::Union{LoadFiles, LoadSource})()
     (; table) = load
-    fill_table!(load)
+    # The load runs after its route's `StructuredHandler` has returned, so a refusal answers with
+    # the load routes' kind itself.
+    try
+        fill_table!(load)
+    catch err
+        err isa DataIngestion.ColumnError || rethrow()
+        throw_failure(:load, RefusedError([column_issue(load, err)]))
+    end
     record = write_load_record(REPOSITORY[], load)
     summaries = DataIngestion.summarize(REPOSITORY[], table.table; table.schema)
     return Loaded(; summaries, issues = key_issues(record))

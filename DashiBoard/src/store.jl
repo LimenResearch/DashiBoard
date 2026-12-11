@@ -8,7 +8,7 @@ it can read. Set one with the `store` keyword of `get_handlers`; without one, we
 as the request and only files load.
 
 Subtypes must implement [`save_weights`](@ref), [`load_weights!`](@ref),
-[`source_columns`](@ref), [`load_data!`](@ref) and [`write_outputs`](@ref).
+[`source_reader`](@ref) and [`write_outputs`](@ref).
 """
 abstract type AbstractStore end
 
@@ -36,25 +36,14 @@ function load_weights! end
 load_weights!(::Nothing, from_id::Int64, ::Any) = throw(ArgumentError("run $(from_id) was named, but no store is set"))
 
 """
-    source_columns(store::AbstractStore, repository::Repository, source::StringDict) -> Vector{String}
+    source_reader(store::AbstractStore, source::StringDict) -> String
 
-The column names of `source`, read by the store without loading it, so a source that already has a
-column named as the row id is refused before anything loads. No default, as for `load_data!`.
+The relation `source` names, as a `FROM` expression the repository reads: a table of an attached
+database, say. DashiBoard loads it as it loads files (see `DataIngestion.load_relation`), so the
+store names the source and nothing else. Without a store the `load-source` route refuses before
+anything loads, so there is no default.
 """
-function source_columns end
-
-"""
-    load_data!(
-        store::AbstractStore, repository::Repository, source::StringDict, table::AbstractString;
-        schema::Maybe{AbstractString}, row_number::AbstractString, key_columns::AbstractVector{<:AbstractString}
-    )
-
-Fill `table` of `repository` from `source`, which only the store reads. `row_number` names the row
-id column, numbered in the order of `key_columns`, as `DataIngestion.load_files` numbers it with
-`order_by`. Without a store the `load-source` route refuses before anything loads, so there is no
-default.
-"""
-function load_data! end
+function source_reader end
 
 """
     write_outputs(

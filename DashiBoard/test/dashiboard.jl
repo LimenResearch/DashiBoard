@@ -128,10 +128,7 @@ function DashiBoard.load_weights!(s::MemoryStore, id, nodes)
         Pipelines.set_state!(n, state)
     end
 end
-DashiBoard.source_columns(::MemoryStore, repo, source) = ["x"]
-DashiBoard.load_data!(::MemoryStore, repo, source, table; schema, row_number, key_columns) = DashiBoard.DuckDBUtils.replace_table(
-    repo, "SELECT range + 1 AS x, range + 1 AS $(row_number) FROM range($(source["rows"]))", table; schema
-)
+DashiBoard.source_reader(::MemoryStore, source) = "(SELECT range + 1 AS x FROM range($(source["rows"])))"
 # A file destination, written as DashiBoard writes a table; this store keeps no other.
 function DashiBoard.write_outputs(::MemoryStore, repo, table, cols, destination, load)
     path = destination["destination"]
@@ -401,6 +398,12 @@ mktempdir() do ws
             refused = post("load-files", Dict("files" => ["reserved.csv"]))["error"]["data"]
             @test refused["kind"] == "load"
             @test (only(refused["issues"])["pointer"], only(refused["issues"])["reason"]) == ("/files", "reserved")
+            # A key column the data does not have is refused as well, and the table keeps its last load.
+            refused = post("load-files", Dict("files" => ["keys.csv"], "key_columns" => ["k", "kk"]))["error"]["data"]
+            @test refused["kind"] == "load"
+            missing_key = only(refused["issues"])
+            @test (missing_key["pointer"], missing_key["reason"], missing_key["found"]) == ("/key_columns", "missing", ["kk"])
+            @test DashiBoard.read_load_record(repo, DashiBoard.TableConfig(table = "source", id_var = "_id")).key_columns == ["g"]
         finally
             rm(joinpath(data_dir, "keys.csv"))
             rm(joinpath(data_dir, "reserved.csv"))

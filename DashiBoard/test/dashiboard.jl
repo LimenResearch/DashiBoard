@@ -140,14 +140,16 @@ mutable struct Recorder <: DashiBoard.AbstractRegistry
 end
 DashiBoard.issue_run_id(r::Recorder) = r.issued += 1
 DashiBoard.is_trained(r::Recorder, id) = (:train, id) in r.log
-DashiBoard.log_load(r::Recorder, args...) = push!(r.log, (:load,))
 DashiBoard.log_select(r::Recorder, id, args...) = push!(r.log, (:select, id))
 DashiBoard.log_train(r::Recorder, id, args...) = push!(r.log, (:train, id))
-# What each run recorded, as `run_record` answers it.
+# What each run recorded, as `run_record` answers it, and the record of the load it read.
 const RUN_RECORDS = Dict{Int64, Dict{String, Any}}()
+const RUN_LOADS = Dict{Int64, Any}()
 DashiBoard.run_record(r::Recorder, id) = get(RUN_RECORDS, id, nothing)
-function DashiBoard.log_eval(r::Recorder, id, select, run, probe, result)
+function DashiBoard.log_eval(r::Recorder, id, select, run, probe, result, load)
     r.fail && error("the registry is down")
+    isnothing(load) && error("the table has no load record; reload it")
+    RUN_LOADS[id] = load
     RUN_RECORDS[id] = Dict(
         "nodes" => run.pipeline.nodes, "groups" => run.pipeline.groups, "filters" => [],
         "key_columns" => result.key_columns, "trained" => run.train, "from" => run.from_id,
@@ -378,6 +380,9 @@ mktempdir() do ws
             @test isequal(numbered().k, [1, 2, 3, missing])
             null = only(resp["result"]["issues"])
             @test (null["pointer"], null["reason"], null["found"]) == ("/key_columns", "null", 1)
+            # The table keeps its load: key, counts and the files it was read from.
+            record = DashiBoard.read_load_record(repo, DashiBoard.TableConfig(table = "source", id_var = "_id"))
+            @test (record.key_columns, record.null, record.files) == (["k"], 1, [joinpath(data_dir, "keys.csv")])
 
             resp = post("load-files", Dict("files" => ["keys.csv"], "key_columns" => ["g", "k"]))
             @test isempty(filter(i -> i["reason"] == "ties", resp["result"]["issues"]))
@@ -1214,8 +1219,10 @@ mktempdir() do ws
     @testset "a run is recorded under one id" begin
         @test haskey(loaded_files, "result")
         @test resp["result"]["run_id"] == 1
-        # One id for the whole run, issued when it ran; a load belongs to no run.
-        @test registry.log == [(:load,), (:select, 1), (:train, 1), (:eval, 1)]
+        # One id for the whole run, issued when it ran; a load belongs to no run, and the run is
+        # given the record kept on the table it was loaded into.
+        @test registry.log == [(:select, 1), (:train, 1), (:eval, 1)]
+        @test RUN_LOADS[1].files == [joinpath(data_dir, "store.csv")]
     end
 
     @testset "callbacks follow the run" begin
@@ -1284,11 +1291,20 @@ mktempdir() do ws
     @testset "load-source" begin
         loaded = spost("load-source", Dict("source" => Dict("rows" => 3)))["result"]["summaries"]
         @test [c["name"] for c in loaded] == ["x", "_id"]
+        record = DashiBoard.read_load_record(DashiBoard.REPOSITORY[], DashiBoard.TableConfig(table = "source", id_var = "_id"))
+        @test (record.source, record.files) == (Dict("rows" => 3), String[])
         @test post_probe("load-source", Dict("source" => Dict("rows" => 3)))["error"]["data"]["kind"] == "load"
     end
 
     # A run that succeeded but could not be recorded is reported as such.
     @testset "a run that cannot be recorded" begin
+        # A table loaded without a record, by another tool say.
+        spost("load-files", Dict("files" => ["store.csv"]))
+        DBInterface.execute(Returns(nothing), DashiBoard.REPOSITORY[], "COMMENT ON TABLE source IS NULL;")
+        unrecorded = spost("train-evaluate-pipeline", upto(5))["error"]["data"]
+        @test unrecorded["kind"] == "record"
+        @test occursin("reload", only(unrecorded["errors"]))
+
         registry.fail = true
         failed = spost("train-evaluate-pipeline", upto(5))["error"]["data"]
         @test failed["kind"] == "record"

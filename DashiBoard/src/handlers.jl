@@ -681,12 +681,12 @@ function from_id_issues(registry, train::Bool, from_id)
 end
 
 """
-    from_id_key_issues(registry, from_id, key::Maybe{TableKey}) -> Vector
+    from_id_key_issues(registry, from_id, key::Maybe{LoadRecord}) -> Vector
 
 A warning when the run named by `from_id` read rows keyed by other columns than this load's: its
 predictions are still made, but whoever joins them back must use this load's key.
 """
-function from_id_key_issues(registry, from_id, key::Maybe{TableKey})
+function from_id_key_issues(registry, from_id, key::Maybe{LoadRecord})
     isnothing(from_id) && return []
     record = run_record(registry, from_id)
     isnothing(record) && return []
@@ -798,21 +798,24 @@ function execute_pipeline(spec::AbstractDict; train::Bool)
         log_select(REGISTRY[], run_id, select)
         RunCallback(SELECT_CALLBACK[], run_id)()
         result = pipeline_thunk(run_id)
-        record_run(REGISTRY[], run_id, select, run, probe, result)
+        # What the run's rows were loaded from, for the registry: kept on the table, so a restart
+        # keeps it too.
+        load = read_load_record(REPOSITORY[], src)
+        record_run(REGISTRY[], run_id, select, run, probe, result, load)
         return result
     end
 end
 
 """
-    record_run(registry, run_id, select::SelectData, run::RunPipeline, probe, result::Result)
+    record_run(registry, run_id, select::SelectData, run::RunPipeline, probe, result::Result, load::Maybe{LoadRecord})
 
 Record a finished run: `log_train` if it trained, then `log_eval`. The run itself succeeded, so a
 failure here answers as its own kind, `record`.
 """
-function record_run(registry, run_id, select::SelectData, run::RunPipeline, probe, result::Result)
+function record_run(registry, run_id, select::SelectData, run::RunPipeline, probe, result::Result, load::Maybe{LoadRecord})
     try
         run.train && log_train(registry, run_id, run)
-        log_eval(registry, run_id, select, run, probe, result)
+        log_eval(registry, run_id, select, run, probe, result, load)
     catch exception
         exception isa Exception || rethrow()
         @error "run $(run_id) succeeded, but the registry could not record it" exception = (exception, catch_backtrace())

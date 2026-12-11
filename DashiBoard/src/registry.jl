@@ -8,8 +8,9 @@ Supertype for what a deployment records about runs, and where it looks them up. 
 run can be named as `from_id`.
 
 Subtypes must implement [`issue_run_id`](@ref), [`is_trained`](@ref),
-[`run_record`](@ref), [`log_load`](@ref), [`log_select`](@ref), [`log_train`](@ref) and
-[`log_eval`](@ref).
+[`run_record`](@ref), [`log_select`](@ref), [`log_train`](@ref) and [`log_eval`](@ref).
+A load belongs to no run and is not logged: what a run's rows were loaded from is kept on the
+loaded table (see [`LoadRecord`](@ref)), and given to [`log_eval`](@ref).
 """
 abstract type AbstractRegistry end
 
@@ -48,16 +49,6 @@ function run_record end
 run_record(::Nothing, ::Int64) = nothing
 
 """
-    log_load(registry::AbstractRegistry, load::Union{LoadFiles, LoadSource}, summaries::Vector{VariableSummary})
-
-Record that `load.table` was loaded. A load belongs to no run: several runs follow one load.
-Without a registry, nothing is recorded.
-"""
-function log_load end
-
-log_load(::Nothing, ::Any...) = nothing
-
-"""
     log_select(registry::AbstractRegistry, run_id::Int64, select::SelectData)
 
 Record the selection run `run_id` was made on. Without a registry, nothing is recorded.
@@ -79,12 +70,15 @@ log_train(::Nothing, ::Any...) = nothing
 """
     log_eval(
         registry::AbstractRegistry, run_id::Int64,
-        select::SelectData, run::RunPipeline, probe, result::Result
+        select::SelectData, run::RunPipeline, probe, result::Result, load::Maybe{LoadRecord}
     )
 
 Record that run `run_id` evaluated its pipeline: its last step. `probe` is the run's probe (its
-`output_vars` are what the run produced), and `run.destination` is where the outputs go, passed
-through unread. Without a registry, nothing is recorded.
+`output_vars` are what the run produced), `run.destination` is where the outputs go, passed
+through unread, and `load` is the record of the table the run's rows were selected from, read
+from the table itself so that it survives a restart. `load` is `nothing` for a table loaded
+without a record (by another tool, say): a registry that needs it throws, and the run answers as
+kind `record`. Without a registry, nothing is recorded.
 """
 function log_eval end
 

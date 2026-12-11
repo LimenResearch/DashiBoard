@@ -70,12 +70,11 @@ end
 @constructible Loaded
 
 function (load::Union{LoadFiles, LoadSource})()
-    (; table, key_columns) = load
+    (; table) = load
     fill_table!(load)
-    key = isempty(key_columns) ? nothing : write_key(REPOSITORY[], table, key_columns)
+    record = write_load_record(REPOSITORY[], load)
     summaries = DataIngestion.summarize(REPOSITORY[], table.table; table.schema)
-    log_load(REGISTRY[], load, summaries)
-    return Loaded(; summaries, issues = key_issues(key))
+    return Loaded(; summaries, issues = key_issues(record))
 end
 
 @kwarg struct SelectionConfig
@@ -182,8 +181,8 @@ function get_thunk(rp::RunPipeline)
     table, proxy, config, train = rp.table, rp.proxy, rp.pipeline, rp.train
     may_refer = referable(config.nodes, config.groups)
     cols = DuckDBUtils.colnames(REPOSITORY[], proxy.table; proxy.schema)
-    # The key of the loaded table, which the run's own table was selected from.
-    key = read_key(REPOSITORY[], proxy)
+    # The record of the loaded table, which the run's own table was selected from.
+    key = read_load_record(REPOSITORY[], proxy)
     key_columns = isnothing(key) ? String[] : key.key_columns
 
     # A refusal of the document before it runs: a `pipeline` failure with the columns and the

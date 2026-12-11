@@ -657,6 +657,27 @@ function from_id_issues(registry, train::Bool, from_id)
 end
 
 """
+    from_id_key_issues(registry, from_id, key::Maybe{TableKey}) -> Vector
+
+A warning when the run named by `from_id` read rows keyed by other columns than this load's: its
+predictions are still made, but whoever joins them back must use this load's key.
+"""
+function from_id_key_issues(registry, from_id, key::Maybe{TableKey})
+    isnothing(from_id) && return []
+    trained = run_key_columns(registry, from_id)
+    current = isnothing(key) ? String[] : key.key_columns
+    (isnothing(trained) || trained == current) && return []
+    name(cols) = isempty(cols) ? "no key" : join(cols, ", ")
+    return [
+        (;
+            pointer = "/from_id", reason = "key_columns", severity = "warning", found = trained,
+            allowed = nothing, missing = String[], related = String[],
+            message = "run $(from_id) read rows keyed by $(name(trained)); this load is keyed by $(name(current))",
+        ),
+    ]
+end
+
+"""
     overwrite_warnings(pipeline, cols)
 
 A warning per node whose outputs replace a column that already exists — in the source, or emitted

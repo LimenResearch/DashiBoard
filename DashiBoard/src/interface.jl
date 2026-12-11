@@ -125,10 +125,12 @@ end
         graph::String
         report::Vector{StringDict}
         run_id::Maybe{Int64}
+        key_columns::Vector{String}
     end
 
 Structure to encode outcome of training or evaluation run. `run_id` is the id the registry issued, for a
-later run to name as `from_id`; `nothing` without a registry.
+later run to name as `from_id`; `nothing` without a registry. `key_columns` are those of the load the
+run read: what a client keeps with the model, to load new rows by the same key when predicting.
 """
 @kwarg struct Result
     report::Vector{StringDict}
@@ -136,6 +138,7 @@ later run to name as `from_id`; `nothing` without a registry.
     summaries::Vector{VariableSummary}
     graph::String
     run_id::Maybe{Int64} = nothing
+    key_columns::Vector{String} = String[]
 end
 
 @constructible Result
@@ -162,6 +165,9 @@ function get_thunk(rp::RunPipeline)
     table, proxy, config, train = rp.table, rp.proxy, rp.pipeline, rp.train
     may_refer = referable(config.nodes, config.groups)
     cols = DuckDBUtils.colnames(REPOSITORY[], proxy.table; proxy.schema)
+    # The key of the loaded table, which the run's own table was selected from.
+    key = read_key(REPOSITORY[], proxy)
+    key_columns = isnothing(key) ? String[] : key.key_columns
 
     # Before building: see `empty_group_issues` for why construction cannot report this itself.
     # The cards' own schema failures go out in the same answer (`card_schema_issues`), groups
@@ -245,7 +251,10 @@ function get_thunk(rp::RunPipeline)
 
     # Errors first, then warnings: a client reading the list top-down sees what blocks the run
     # before what merely deserves a look.
-    issues = vcat(unproduced_issues, unfit, overwrite_warnings(pipeline, cols))
+    issues = vcat(
+        unproduced_issues, unfit, overwrite_warnings(pipeline, cols),
+        key_issues(key), from_id_key_issues(REGISTRY[], rp.from_id, key),
+    )
     probe = (;
         cols,
         nodes,
@@ -286,7 +295,7 @@ function get_thunk(rp::RunPipeline)
             graph = sprint(Pipelines.graphviz, pipeline)
             # Recomputed: the pipeline has added its output columns since `available` was taken.
             summaries = DataIngestion.summarize(REPOSITORY[], table.table; table.schema)
-            Result(; report, visualization, summaries, graph, run_id)
+            Result(; report, visualization, summaries, graph, run_id, key_columns)
         catch exception
             exception isa Exception || rethrow()
             # Logged, unlike the probe's: this one was asked for deliberately, and an operator wants

@@ -143,8 +143,12 @@ DashiBoard.is_trained(r::Recorder, id) = (:train, id) in r.log
 DashiBoard.log_load(r::Recorder, args...) = push!(r.log, (:load,))
 DashiBoard.log_select(r::Recorder, id, args...) = push!(r.log, (:select, id))
 DashiBoard.log_train(r::Recorder, id, args...) = push!(r.log, (:train, id))
+# The key each recorded run read, as its result gives it.
+const RUN_KEYS = Dict{Int64, Vector{String}}()
+DashiBoard.run_key_columns(r::Recorder, id) = get(RUN_KEYS, id, nothing)
 function DashiBoard.log_eval(r::Recorder, id, args...)
     r.fail && error("the registry is down")
+    RUN_KEYS[id] = last(args).key_columns
     push!(r.log, (:eval, id))
 end
 
@@ -1214,6 +1218,24 @@ mktempdir() do ws
         unknown = only(sprobe("evaluate-pipeline", merge(upto(10), Dict("from_id" => 99)))["error"]["data"]["issues"])
         @test unknown["pointer"] == "/from_id"
         @test unknown["reason"] == "missing"
+    end
+
+    # The key reaches the run: its shortfalls are warned about in the probe without stopping the
+    # run, the result returns it, and an evaluation on rows keyed otherwise is warned about.
+    @testset "the run reports the key" begin
+        write(joinpath(data_dir, "ties.csv"), "x\n" * join([1, 1, 2, 3, 4, 5], "\n") * "\n")
+        spost("load-files", Dict("files" => ["ties.csv"], "key_columns" => "x"))
+        ties = only(sprobe("train-evaluate-pipeline", upto(5))["result"]["issues"])
+        @test (ties["pointer"], ties["reason"], ties["found"]) == ("/key_columns", "ties", 1)
+        fit = spost("train-evaluate-pipeline", upto(5))["result"]
+        @test fit["key_columns"] == ["x"]
+
+        spost("load-files", Dict("files" => ["store.csv"]))
+        evaluation = merge(upto(10), Dict("from_id" => fit["run_id"]))
+        other = only(sprobe("evaluate-pipeline", evaluation)["result"]["issues"])
+        @test (other["pointer"], other["reason"], other["found"]) == ("/from_id", "key_columns", ["x"])
+        @test haskey(spost("evaluate-pipeline", evaluation), "result")
+        rm(joinpath(data_dir, "ties.csv"))
     end
 
     # A source only the store reads loads like a file; without a store it is refused.

@@ -326,7 +326,8 @@ function load_files(spec::AbstractDict)
     files = FilesConfig(spec)
     table = TableConfig(table = "source", id_var = ID_VAR[])
     foreach(resolve_in_data_dir, files.files)
-    return LoadFiles(; files, table) |> get_thunk
+    refuse_reserved(DataIngestion.file_columns(REPOSITORY[], data_path.(files.files)), "/files")
+    return LoadFiles(; files, table, key_columns = key_columns_of(spec)) |> get_thunk
 end
 
 function load_source(spec::AbstractDict)
@@ -334,7 +335,8 @@ function load_source(spec::AbstractDict)
     isnothing(STORE[]) && throw(ArgumentError("a source was named, but no store is set"))
     source = spec["source"]
     table = TableConfig(table = "source", id_var = ID_VAR[])
-    return LoadSource(; source, table) |> get_thunk
+    refuse_reserved(source_columns(STORE[], REPOSITORY[], source), "/source")
+    return LoadSource(; source, table, key_columns = key_columns_of(spec)) |> get_thunk
 end
 
 """

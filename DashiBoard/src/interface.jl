@@ -19,39 +19,63 @@ end
 
 @constructible TableConfig
 
+"""
+    LoadFiles(; files::FilesConfig, table::TableConfig, key_columns = String[])
+
+A load of files from the data directory. `key_columns` are the columns that together identify one
+row, in the order rows are numbered; without them, rows are numbered in the order they are read.
+"""
 @kwarg struct LoadFiles <: ValidatedCallable
     files::FilesConfig
     table::TableConfig
+    key_columns::Vector{String} = String[]
 end
 
 @constructible LoadFiles
 
 """
-    LoadSource(; source::StringDict, table::TableConfig)
+    LoadSource(; source::StringDict, table::TableConfig, key_columns = String[])
 
 A load from a source only the store can read, an external database table say. DashiBoard passes
-`source` to the store without reading it, and the table comes out as a file load's would.
+`source` to the store without reading it, and the table comes out as a file load's would, with
+`key_columns` as for [`LoadFiles`](@ref).
 """
 @kwarg struct LoadSource <: ValidatedCallable
     source::StringDict
     table::TableConfig
+    key_columns::Vector{String} = String[]
 end
 
 @constructible LoadSource
 
-fill_table!((; files, table)::LoadFiles) = DataIngestion.load_files(
-    REPOSITORY[], data_path.(files.files), table.table; table.schema, row_number = table.id_var
+fill_table!((; files, table, key_columns)::LoadFiles) = DataIngestion.load_files(
+    REPOSITORY[], data_path.(files.files), table.table;
+    table.schema, row_number = table.id_var, order_by = key_columns
 )
 
-fill_table!((; source, table)::LoadSource) =
-    load_data!(STORE[], REPOSITORY[], source, table.table; table.schema, row_number = table.id_var)
+fill_table!((; source, table, key_columns)::LoadSource) =
+    load_data!(STORE[], REPOSITORY[], source, table.table; table.schema, row_number = table.id_var, key_columns)
+
+"""
+    Loaded(; summaries, issues)
+
+What a load answers: a summary per column, and warnings on its `key_columns` (see
+[`key_issues`](@ref)).
+"""
+@kwarg struct Loaded
+    summaries::Vector{VariableSummary}
+    issues::Vector{Any}
+end
+
+@constructible Loaded
 
 function (load::Union{LoadFiles, LoadSource})()
-    (; table) = load
+    (; table, key_columns) = load
     fill_table!(load)
+    key = isempty(key_columns) ? nothing : write_key(REPOSITORY[], table, key_columns)
     summaries = DataIngestion.summarize(REPOSITORY[], table.table; table.schema)
     log_load(REGISTRY[], load, summaries)
-    return summaries
+    return Loaded(; summaries, issues = key_issues(key))
 end
 
 @kwarg struct SelectionConfig

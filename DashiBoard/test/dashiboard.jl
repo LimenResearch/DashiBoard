@@ -128,7 +128,8 @@ function DashiBoard.load_weights!(s::MemoryStore, id, nodes)
         Pipelines.set_state!(n, state)
     end
 end
-DashiBoard.load_data!(::MemoryStore, repo, source, table; schema, row_number) = DashiBoard.DuckDBUtils.replace_table(
+DashiBoard.source_columns(::MemoryStore, repo, source) = ["x"]
+DashiBoard.load_data!(::MemoryStore, repo, source, table; schema, row_number, key_columns) = DashiBoard.DuckDBUtils.replace_table(
     repo, "SELECT range + 1 AS x, range + 1 AS $(row_number) FROM range($(source["rows"]))", table; schema
 )
 
@@ -353,9 +354,40 @@ mktempdir() do ws
 
         params = JSON.parsefile(joinpath(@__DIR__, "static", "load.json"))
         resp = post("load-files", params)
-        summaries = resp["result"]
+        summaries = resp["result"]["summaries"]
         @test summaries[end - 1]["name"] == "Ir"
         @test summaries[end]["name"] == "_id"
+        @test isempty(resp["result"]["issues"])
+    end
+
+    # Rows are numbered by the key, whatever order the file has them in; a key that does not
+    # identify every row loads anyway, with a warning per shortfall, counted.
+    @testset "key_columns" begin
+        write(joinpath(data_dir, "keys.csv"), "k,g\n3,x\n1,x\n2,y\n,y\n")
+        write(joinpath(data_dir, "reserved.csv"), "_id,a\n1,2\n")
+        try
+            numbered() = DBInterface.execute(DataFrame, repo, "SELECT k, _id FROM source ORDER BY _id")
+            resp = post("load-files", Dict("files" => ["keys.csv"], "key_columns" => "k"))
+            @test isequal(numbered().k, [1, 2, 3, missing])
+            null = only(resp["result"]["issues"])
+            @test (null["pointer"], null["reason"], null["found"]) == ("/key_columns", "null", 1)
+
+            resp = post("load-files", Dict("files" => ["keys.csv"], "key_columns" => ["g", "k"]))
+            @test isempty(filter(i -> i["reason"] == "ties", resp["result"]["issues"]))
+            resp = post("load-files", Dict("files" => ["keys.csv"], "key_columns" => ["g"]))
+            ties = only(resp["result"]["issues"])
+            @test (ties["reason"], ties["found"], ties["severity"]) == ("ties", 2, "warning")
+
+            # A source with a column named as the row id is refused before anything loads.
+            refused = post("load-files", Dict("files" => ["reserved.csv"]))["error"]["data"]
+            @test refused["kind"] == "load"
+            @test (only(refused["issues"])["pointer"], only(refused["issues"])["reason"]) == ("/files", "reserved")
+        finally
+            rm(joinpath(data_dir, "keys.csv"))
+            rm(joinpath(data_dir, "reserved.csv"))
+            # The testsets below run on the table loaded before this one.
+            post("load-files", Dict("files" => ["pollution.csv"]))
+        end
     end
 
     @testset "document and configurations" begin
@@ -1132,7 +1164,7 @@ mktempdir() do ws
             @test haskey(apost("write-training", Dict("path" => "t.toml", "text" => model_text)), "error")
 
             # A table is loaded from the data folder, not the workspace root.
-            loaded = lpost("load-files", Dict("name" => "t", "files" => ["t.csv"]))["result"]
+            loaded = lpost("load-files", Dict("name" => "t", "files" => ["t.csv"]))["result"]["summaries"]
             @test [c["name"] for c in loaded] == ["a", "b", "_id"]
         end
     end
@@ -1186,7 +1218,7 @@ mktempdir() do ws
 
     # A source only the store reads loads like a file; without a store it is refused.
     @testset "load-source" begin
-        loaded = spost("load-source", Dict("source" => Dict("rows" => 3)))["result"]
+        loaded = spost("load-source", Dict("source" => Dict("rows" => 3)))["result"]["summaries"]
         @test [c["name"] for c in loaded] == ["x", "_id"]
         @test post_probe("load-source", Dict("source" => Dict("rows" => 3)))["error"]["data"]["kind"] == "load"
     end

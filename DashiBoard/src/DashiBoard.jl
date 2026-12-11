@@ -6,7 +6,7 @@ public launch, default_parser
 public init_workspace, provenance, install_deployment, serve_deployment
 
 # What a plugin subtypes and extends, and the scoped values its instances are set in.
-public AbstractStore, STORE, save_weights, load_weights!, load_data!
+public AbstractStore, STORE, save_weights, load_weights!, load_data!, source_columns
 public AbstractRegistry, REGISTRY, issue_run_id, is_trained, log_load, log_select, log_train, log_eval
 public Callbacks
 
@@ -85,6 +85,7 @@ include("registry.jl")
 include("callbacks.jl")
 include("workspace.jl")
 include("interface.jl")
+include("key.jl")
 include("handlers.jl")
 include("bundle.jl")
 include("middleware.jl")

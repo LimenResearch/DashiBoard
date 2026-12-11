@@ -7,8 +7,8 @@ Supertype for where a deployment keeps what outlives a request: trained weights,
 it can read. Set one with the `store` keyword of `get_handlers`; without one, weights last as long
 as the request and only files load.
 
-Subtypes must implement [`save_weights`](@ref), [`load_weights!`](@ref) and
-[`load_data!`](@ref).
+Subtypes must implement [`save_weights`](@ref), [`load_weights!`](@ref),
+[`source_columns`](@ref) and [`load_data!`](@ref).
 """
 abstract type AbstractStore end
 
@@ -36,13 +36,22 @@ function load_weights! end
 load_weights!(::Nothing, from_id::Int64, ::Any) = throw(ArgumentError("run $(from_id) was named, but no store is set"))
 
 """
+    source_columns(store::AbstractStore, repository::Repository, source::StringDict) -> Vector{String}
+
+The column names of `source`, read by the store without loading it, so a source that already has a
+column named as the row id is refused before anything loads. No default, as for `load_data!`.
+"""
+function source_columns end
+
+"""
     load_data!(
         store::AbstractStore, repository::Repository, source::StringDict, table::AbstractString;
-        schema::Maybe{AbstractString}, row_number::AbstractString
+        schema::Maybe{AbstractString}, row_number::AbstractString, key_columns::AbstractVector{<:AbstractString}
     )
 
 Fill `table` of `repository` from `source`, which only the store reads. `row_number` names the row
-id column, as in `DataIngestion.load_files`. Without a store the `load-source` route refuses before
-anything loads, so there is no default.
+id column, numbered in the order of `key_columns`, as `DataIngestion.load_files` numbers it with
+`order_by`. Without a store the `load-source` route refuses before anything loads, so there is no
+default.
 """
 function load_data! end

@@ -199,6 +199,8 @@ function (sh::StructuredHandler)(spec::AbstractDict)
     return try
         handler(spec)
     catch exception
+        # A handler that already built its failure, issues included, is answered as it built it.
+        exception isa DashiBase.StructuredException && rethrow()
         throw_failure(kind, exception)
     end
 end

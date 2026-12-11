@@ -53,7 +53,7 @@ function source_reader end
 
 Write the columns `cols` of the run's `table` to `destination`, after the run and before it is
 recorded. `destination` is the request's, checked (see [`output_destination`](@ref)): a file's
-`"destination"` is an absolute path in the data directory, its folder made, and nothing is there
+`"target"` is an absolute path in the data directory, its folder made, and nothing is there
 unless the request said `overwrite`; written with `DataIngestion.writer_options`. Any other
 destination is the store's to read, with `load`, the record of the table the run read, to say
 where its source is. Without a store, a request with a destination is refused in the probe, so

@@ -131,7 +131,7 @@ end
 DashiBoard.source_reader(::MemoryStore, source) = "(SELECT range + 1 AS x FROM range($(source["rows"])))"
 # A file destination, written as DashiBoard writes a table; this store keeps no other.
 function DashiBoard.write_outputs(::MemoryStore, repo, table, cols, destination, load)
-    path = destination["destination"]
+    path = destination["target"]
     DashiBoard.ExportData(; table, destination = path, options = DashiBoard.DataIngestion.writer_options(path), cols)()
     return
 end
@@ -1322,10 +1322,10 @@ mktempdir() do ws
     # the store after the run, with the load's key, the columns read and written, and the row id
     # standing in for a missing key.
     @testset "a run writes its outputs" begin
-        to(path, extra...) = merge(upto(5), Dict("destination" => Dict("destination" => path, extra...)))
+        to(path, extra...) = merge(upto(5), Dict("destination" => Dict("target" => path, extra...)))
         for path in ("../x.csv", "/tmp/x.csv")
             outside = only(sprobe("train-evaluate-pipeline", to(path))["error"]["data"]["issues"])
-            @test (outside["pointer"], outside["reason"]) == ("/destination", "outside")
+            @test (outside["pointer"], outside["reason"]) == ("/destination/target", "outside")
         end
         nostore = only(post_probe("train-evaluate-pipeline", to("runs/x.csv"))["error"]["data"]["issues"])
         @test (nostore["pointer"], nostore["reason"]) == ("/destination", "store")
@@ -1335,8 +1335,12 @@ mktempdir() do ws
         written = DBInterface.execute(DataFrame, DashiBoard.REPOSITORY[], "FROM read_csv('$(joinpath(data_dir, "runs", "x.csv"))')")
         @test string.(propertynames(written)) == ["x", "x_rescaled", "_id"]
         exists = only(sprobe("train-evaluate-pipeline", to("runs/x.csv"))["error"]["data"]["issues"])
-        @test (exists["pointer"], exists["reason"]) == ("/destination", "exists")
+        @test (exists["pointer"], exists["reason"]) == ("/destination/target", "exists")
         @test haskey(sprobe("train-evaluate-pipeline", to("runs/x.csv", "overwrite" => true)), "result")
+        # A path under any key but `target` names no destination: the run writes nothing.
+        untargeted = merge(upto(5), Dict("destination" => Dict("destination" => "runs/y.csv")))
+        @test haskey(spost("train-evaluate-pipeline", untargeted), "result")
+        @test !isfile(joinpath(data_dir, "runs", "y.csv"))
         rm(joinpath(data_dir, "runs"); recursive = true)
     end
 

@@ -827,8 +827,9 @@ address the offending control rather than print a sentence above it.
 """
 function execute_pipeline(spec::AbstractDict; train::Bool)
     src, dst = TableConfig(table = "source", id_var = ID_VAR[]), TableConfig(table = "selection", id_var = ID_VAR[])
-    filters = Filter.(get(spec, "filters", []))
-    select = SelectData(source = src, destination = dst, selection = SelectionConfig(; filters))
+    configs = get(spec, "filters", [])
+    filters = Filter.(configs)
+    select = SelectData(source = src, destination = dst, selection = SelectionConfig(; filters, configs))
     from_id = get(spec, "from_id", nothing)
     # A run named by `from_id` lends its pipeline with its weights: sent without one, the run uses
     # it; sent with one, the probe holds the two to be the same. Never its filters, which select
@@ -883,18 +884,19 @@ is_file_destination(destination::AbstractDict, load::Maybe{LoadRecord}) =
     output_destination(destination, load::Maybe{LoadRecord}) -> Maybe{StringDict}
 
 Where a run writes its outputs: `nothing` when it names none, and otherwise `destination` as the
-store is given it, a file's `"destination"` resolved to its absolute path in the data directory.
-The request names a file by its path relative to the data directory, with `overwrite` beside it.
+store is given it, a file's `"target"` resolved to its absolute path in the data directory.
+The request names a file by its `target` path relative to the data directory, with `overwrite`
+beside it, or, with a `database`, a table by name.
 
-Refused, as a `RefusedError` with one issue at `/destination`, with the reasons of
+Refused, as a `RefusedError` with one issue at `/destination/target`, with the reasons of
 [`writable_destination`](@ref) (`reserved`, `outside`, `exists`), `format` for a file a load could
-not read back (see [`table_format`](@ref)), and `store` when no store is set to write it. Asked by
-the probe and again by the run, just before it writes.
+not read back (see [`table_format`](@ref)), and at `/destination` with `store` when no store is set
+to write it. Asked by the probe and again by the run, just before it writes.
 """
 function output_destination(destination::Maybe{AbstractDict}, load::Maybe{LoadRecord})
     isnothing(destination) && return nothing
     # A run that names no destination exports nothing.
-    isempty(get(destination, "destination", "")) && return nothing
+    isempty(get(destination, "target", "")) && return nothing
     if isnothing(STORE[])
         message = "a destination was named, but no store is set to write it"
         throw(RefusedError([issue(; pointer = "/destination", reason = "store", severity = "error", message)]))
@@ -902,10 +904,10 @@ function output_destination(destination::Maybe{AbstractDict}, load::Maybe{LoadRe
     is_file_destination(destination, load) || return StringDict(destination)
     full = writable_destination(
         destination, data_directory();
-        what = "the data directory", field = "destination", pointer = "/destination",
-        check = table_format("/destination"),
+        what = "the data directory", field = "target", pointer = "/destination/target",
+        check = table_format("/destination/target"),
     )
-    return merge(StringDict(destination), StringDict("destination" => full))
+    return merge(StringDict(destination), StringDict("target" => full))
 end
 
 """
@@ -918,7 +920,7 @@ function write_run_outputs(run::RunPipeline, table::TableConfig, cols::AbstractV
     try
         destination = output_destination(run.destination, load)
         isnothing(destination) && return
-        is_file_destination(destination, load) && mkpath(dirname(destination["destination"]))
+        is_file_destination(destination, load) && mkpath(dirname(destination["target"]))
         write_outputs(STORE[], REPOSITORY[], table, cols, destination, load)
     catch exception
         exception isa Exception || rethrow()

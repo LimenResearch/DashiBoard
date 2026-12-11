@@ -116,9 +116,17 @@ function (load::Union{LoadFiles, LoadSource})()
     return Loaded(; summaries, issues = key_issues(record))
 end
 
+"""
+    SelectionConfig(; filters, cols = nothing, configs = StringDict[])
+
+The rows a run selects: `filters` applied in order, keeping the columns `cols` (all of them when
+`nothing`). `configs` are the dicts the request gave `filters` as, each with its `"type"`, so a
+registry records a filter in the shape a request sends it.
+"""
 @kwarg struct SelectionConfig
     filters::Vector{Filter}
     cols::Maybe{Vector{String}} = nothing
+    configs::Vector{StringDict} = StringDict[]
 end
 
 @constructible SelectionConfig

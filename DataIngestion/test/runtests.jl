@@ -64,6 +64,8 @@ using Test
         @test df′.y == ["a", "b", "c", "d", "e", "f"]
         @test df′._name == ["test1", "test1", "test1", "test2", "test2", "test2"]
 
+        @test DataIngestion.file_columns(repo, ["$path1.csv"]) == ["x", "y"]
+
         # Read as 4, 5, 6, 1, 2, 3 but numbered in the order of `x`.
         DataIngestion.load_files(repo, ["$path2.csv", "$path1.csv"]; schema = "csv", row_number = "_id", order_by = ["x"])
         df′ = DBInterface.execute(DataFrame, repo, "FROM csv.source ORDER BY x")

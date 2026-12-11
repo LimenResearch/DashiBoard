@@ -72,6 +72,24 @@ Generate a file path as relative to `DataIngestion.DATA_DIR[]`.
 data_path(path::AbstractString)::String = abspath(DATA_DIR[], path)
 
 """
+    file_columns(repository::Repository, files::AbstractVector{<:AbstractString}; format, kwargs...)
+
+The column names `load_files` would load from `files`, read from the files' schema without loading
+them, so a caller can refuse a table before anything is written. Takes `load_files`' reader
+keywords.
+"""
+function file_columns(
+        repository::Repository,
+        files::AbstractVector{<:AbstractString};
+        format::AbstractString = to_format(first(files)),
+        kwargs...
+    )
+    reader = DEFAULT_READERS[format](files; kwargs...)
+    described = DBInterface.execute(Tables.columntable, repository, "DESCRIBE FROM $(reader);")
+    return collect(String, described.column_name)
+end
+
+"""
     load_files(
         repository::Repository,
         files::AbstractVector{<:AbstractString},

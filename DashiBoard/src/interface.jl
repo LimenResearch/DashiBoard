@@ -81,7 +81,7 @@ end
         summaries::Vector{VariableSummary}
         visualization::String
         graph::String
-        report::Vector{StringDict}
+        report::Vector{Dict{String, Any}}
     end
 
 Structure to encode outcome of training or evaluation run.
@@ -100,14 +100,18 @@ end
     proxy::TableConfig = table
     pipeline::PipelineConfig
     train::Bool
+    from_id::Maybe{Int64} = nothing
+    run_id::Maybe{Int64} = nothing
 end
 
 @constructible RunPipeline
 
 function get_thunk(rp::RunPipeline)
-    table, proxy, config, train = rp.table, rp.proxy, rp.pipeline, rp.train
+    table, proxy, config, train, from_id, run_id =
+        rp.table, rp.proxy, rp.pipeline, rp.train, rp.from_id, rp.run_id
     may_refer = referable(config.nodes, config.groups)
-    cols = DuckDBUtils.colnames(REPOSITORY[], proxy.table; proxy.schema)
+    repository, store = REPOSITORY[], STORE[]
+    cols = DuckDBUtils.colnames(repository, proxy.table; proxy.schema)
 
     # Before building: see `empty_group_issues` for why construction cannot report this itself.
     # The cards' own schema failures go out in the same answer (`card_schema_issues`), groups
@@ -140,7 +144,7 @@ function get_thunk(rp::RunPipeline)
 
     absent = Dict(Pipelines.unproduced_references(pipeline, cols))
     # Sized from the loaded table; what earlier cards add is not in it yet and counts as one column.
-    unfit = model_issues(REPOSITORY[], pipeline, proxy.table; proxy.schema)
+    unfit = model_issues(repository, pipeline, proxy.table; proxy.schema)
     # `Pipelines.get_id` is the naming rule everything else uses; inventing an index here made
     # this the third answer to "what is this node called" in three files.
     ids = Pipelines.get_id.(config.nodes)
@@ -204,24 +208,26 @@ function get_thunk(rp::RunPipeline)
 
     return ProbedThunk(probe) do
         return try
+            isnothing(from_id) || load_weights!(store, from_id, pipeline.nodes)
             if train
                 Pipelines.train_evaljoin!(
-                    REPOSITORY[], pipeline, table.table, table.id_var;
+                    repository, pipeline, table.table, table.id_var;
                     train_callback = TRAIN_CALLBACK[], eval_callback = EVAL_CALLBACK[], table.schema
                 )
+                isnothing(run_id) || save_weights(store, run_id, pipeline.nodes)
             else
                 Pipelines.evaljoin(
-                    REPOSITORY[], pipeline, table.table, table.id_var;
+                    repository, pipeline, table.table, table.id_var;
                     eval_callback = EVAL_CALLBACK[], table.schema
                 )
             end
             # FIXME: this signature should include table, schema and id_var
-            report = Pipelines.report(REPOSITORY[], pipeline.nodes)
-            vs = Pipelines.visualize(REPOSITORY[], pipeline.nodes)
+            report = Pipelines.report(repository, pipeline.nodes)
+            vs = Pipelines.visualize(repository, pipeline.nodes)
             visualization = stringify_visualization.(vs)
             graph = sprint(Pipelines.graphviz, pipeline)
             # Recomputed: the pipeline has added its output columns since `available` was taken.
-            summaries = DataIngestion.summarize(REPOSITORY[], table.table; table.schema)
+            summaries = DataIngestion.summarize(repository, table.table; table.schema)
             Result(; report, visualization, summaries, graph)
         catch exception
             exception isa Exception || rethrow()

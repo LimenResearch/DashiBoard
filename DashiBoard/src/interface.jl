@@ -208,7 +208,9 @@ function get_thunk(rp::RunPipeline)
         _train_callback, _eval_callback = TRAIN_CALLBACK[], EVAL_CALLBACK[]
         train_callback = function (node)
             _train_callback(node)
-            isnothing(node.node_id) || save_weights(store, node)
+            if Pipelines.get_train(node)
+                isnothing(node. node_id) || save_weights(store, node)
+            end
             return
         end
         eval_callback = _eval_callback

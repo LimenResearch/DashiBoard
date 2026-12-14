@@ -38,8 +38,10 @@ export function Loader() {
     // and nothing was stored — every column vocabulary downstream stayed empty with no error.
     // `reconcile` is the idiomatic wholesale replace.
     postRequest("load-files", { files: files() }, [])
-      .then((summaries: LoaderStore) => {
-        const next = summaries ?? [];
+      // The load answers `{summaries, issues}`; the issues are warnings on `key_columns`, which
+      // the UI does not send.
+      .then((loaded: { summaries: LoaderStore }) => {
+        const next = loaded?.summaries ?? [];
         setState(reconcile(next));
         // Filters are part of the document, but one on a column this table lacks cannot apply:
         // dropped, and announced in the Filter tab. See `pruneFilters`.

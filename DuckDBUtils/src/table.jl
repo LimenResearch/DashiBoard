@@ -101,15 +101,16 @@ end
 
 Export to `path` (with options `options`) the result of a given `query` with
 optional parameters `params` in schema `schema` in `repository.db`.
+Each option's value is written as an SQL literal, so a string such as `delimiter = "\t"` is quoted.
 """
 function export_table(args...; schema::Union{AbstractString, Nothing} = nothing, options...)
     path::AbstractString = last(args)
     repository, query, params = regularize(front(args)...; schema, warn = true)
 
-    option_strs = [string(k, " ", v) for (k, v) in pairs(options)]
+    option_strs = [string(k, " ", to_sql(v)) for (k, v) in pairs(options)]
 
     sql = sprint() do io
-        print(io, "COPY", " ", "(", query, ")", " TO ", "'", path, "'")
+        print(io, "COPY", " ", "(", query, ")", " TO ", to_sql(path))
         if !isempty(option_strs)
             print(io, " ", "(")
             join(io, option_strs, ", ")
@@ -248,4 +249,24 @@ function colnames(
     )
     catalog = get_catalog(repository; schema)
     return String[string(k) for (k, _) in catalog[table]]
+end
+
+"""
+    coltypes(repository::Repository, table::AbstractString; schema::Union{AbstractString, Nothing} = nothing)
+
+Return the columns of a given table with their types, as `(; name, type)` pairs in table order,
+from the catalogue rather than a pass over the table.
+"""
+function coltypes(
+        repository::Repository, table::AbstractString;
+        schema::Union{AbstractString, Nothing} = nothing
+    )
+    schema_sql = isnothing(schema) ? "current_schema()" : to_sql(schema)
+    sql = """
+    SELECT column_name, data_type FROM information_schema.columns
+    WHERE table_name = $(to_sql(table)) AND table_schema = $(schema_sql)
+    ORDER BY ordinal_position;
+    """
+    (; column_name, data_type) = DBInterface.execute(Tables.columntable, repository, sql)
+    return [(; name = String(n), type = String(t)) for (n, t) in zip(column_name, data_type)]
 end

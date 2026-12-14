@@ -6,6 +6,15 @@ const DEFAULT_READERS = Dict(
     "parquet" => parquet_reader,
 )
 
+# The `COPY` options of each format a table is exported to. A `txt` has no delimiter of its own,
+# so it is read but never written.
+const DEFAULT_WRITERS = Dict(
+    "csv" => (; format = "csv"),
+    "tsv" => (; format = "csv", delimiter = "\t"),
+    "json" => (; format = "json"),
+    "parquet" => (; format = "parquet"),
+)
+
 const TABLE_NAMES = (
     source = "source",
     selection = "selection",
@@ -28,6 +37,22 @@ Denote whether a file is of one of the available formats:
 $(list_formats()).
 """
 is_supported(file::AbstractString) = haskey(DEFAULT_READERS, to_format(file))
+
+"""
+    is_writable(file::AbstractString)
+
+Denote whether a table can be exported to `file`, in one of the formats a load reads back:
+$(join(string.("- `", keys(DEFAULT_WRITERS), "`"), ",\n")).
+"""
+is_writable(file::AbstractString) = haskey(DEFAULT_WRITERS, to_format(file))
+
+"""
+    writer_options(file::AbstractString)
+
+The `COPY` options for `file`'s format, as keywords for `DuckDBUtils.export_table`. Only for a
+file that [`is_writable`](@ref).
+"""
+writer_options(file::AbstractString) = DEFAULT_WRITERS[to_format(file)]
 
 function _acceptable_paths!(
         paths, base_dir::AbstractString, crumbs::AbstractString...;
@@ -72,6 +97,83 @@ Generate a file path as relative to `DataIngestion.DATA_DIR[]`.
 data_path(path::AbstractString)::String = abspath(DATA_DIR[], path)
 
 """
+    ColumnError(reason::String, columns::Vector{String})
+
+A load refused before anything is written: `reason` is `"reserved"` when the relation already
+has a column named as the row number (DuckDB would keep it and rename the row number), and
+`"missing"` for `order_by` columns the relation lacks.
+"""
+struct ColumnError <: Exception
+    reason::String
+    columns::Vector{String}
+end
+
+Base.showerror(io::IO, (; reason, columns)::ColumnError) =
+    print(io, "ColumnError: ", reason, " column", length(columns) == 1 ? "" : "s", " ", join(columns, ", "))
+
+"""
+    relation_columns(repository::Repository, from::AbstractString) -> Vector{String}
+
+The column names of the relation `from`, any `FROM` expression, without loading it.
+"""
+function relation_columns(repository::Repository, from::AbstractString)
+    described = DBInterface.execute(Tables.columntable, repository, "DESCRIBE FROM $(from);")
+    return collect(String, described.column_name)
+end
+
+"""
+    load_relation(
+        repository::Repository,
+        from::AbstractString,
+        table::AbstractString = "$(TABLE_NAMES.source)";
+        schema::Maybe{AbstractString} = nothing,
+        virtual::Bool = false,
+        row_number::Maybe{AbstractString} = nothing,
+        order_by::AbstractVector{<:AbstractString} = String[],
+    )
+
+Load the relation `from`, any `FROM` expression, into `table` within `schema` of `repository`,
+with `virtual`, `row_number` and `order_by` as in [`load_files`](@ref). Refused with a
+[`ColumnError`](@ref), before anything is written, if `row_number` is already a column or an
+`order_by` column is not.
+"""
+function load_relation(
+        repository::Repository,
+        from::AbstractString,
+        table::AbstractString = TABLE_NAMES.source;
+        schema::Maybe{AbstractString} = nothing,
+        virtual::Bool = false,
+        row_number::Maybe{AbstractString} = nothing,
+        order_by::AbstractVector{<:AbstractString} = String[],
+    )
+
+    if isnothing(row_number) && !isempty(order_by)
+        throw(ArgumentError("`order_by` orders the row number: it needs `row_number`"))
+    end
+
+    if !isnothing(row_number)
+        cols = relation_columns(repository, from)
+        row_number in cols && throw(ColumnError("reserved", [row_number]))
+        missing_cols = setdiff(order_by, cols)
+        isempty(missing_cols) || throw(ColumnError("missing", missing_cols))
+    end
+
+    # Note: we avoid parameters as otherwise we could not create views
+    # due to https://github.com/duckdb/duckdb/issues/13069
+    sql = sprint() do io
+        print(io, "FROM ", from, "\n", "SELECT *")
+        if !isnothing(row_number)
+            print(io, ", row_number() OVER (")
+            isempty(order_by) || print(io, "ORDER BY ", join((to_sql(Symbol(c)) for c in order_by), ", "))
+            print(io, ") AS ", to_sql(Symbol(row_number)))
+        end
+        print(io, ";")
+    end
+
+    return replace_table(repository, sql, table; schema, virtual)
+end
+
+"""
     load_files(
         repository::Repository,
         files::AbstractVector{<:AbstractString},
@@ -93,6 +195,8 @@ $(list_formats()).
 Use `virtual = true` to load the data lazily as a view (especially useful for Parquet files).
 Use `filename = "some_name"` to store the parsed filename (without extension) as a new column `some_name`.
 Use `row_number = "some_name"` to store the row number as a new column `some_name`.
+Rows are numbered in the order of the columns `order_by` when given; otherwise in the order they
+are read, which DuckDB does not guarantee. Refused as [`load_relation`](@ref) refuses.
 
 The remaining keyword arguments are forwarded to the reader for the given format.
 """
@@ -105,23 +209,12 @@ function load_files(
         virtual::Bool = false,
         filename::Maybe{AbstractString} = nothing,
         row_number::Maybe{AbstractString} = nothing,
+        order_by::AbstractVector{<:AbstractString} = String[],
         kwargs...
     )
-
-    # Note: we avoid parameters as otherwise we could not create views
-    # due to https://github.com/duckdb/duckdb/issues/13069
     reader = DEFAULT_READERS[format](files; kwargs...)
-
-    sql = sprint() do io
-        print(io, "FROM ", reader, "\n", "SELECT *")
-        if !isnothing(filename)
-            print(io, ", parse_filename(\"filename\", true) AS ", to_sql(Symbol(filename)))
-        end
-        if !isnothing(row_number)
-            print(io, ", row_number() OVER () AS ", to_sql(Symbol(row_number)))
-        end
-        print(io, ";")
-    end
-
-    return replace_table(repository, sql, table; schema, virtual)
+    # The parsed file name is a column of the relation, so the row number is checked against it too.
+    from = isnothing(filename) ? reader :
+        "(FROM $(reader) SELECT *, parse_filename(\"filename\", true) AS $(to_sql(Symbol(filename))))"
+    return load_relation(repository, from, table; schema, virtual, row_number, order_by)
 end

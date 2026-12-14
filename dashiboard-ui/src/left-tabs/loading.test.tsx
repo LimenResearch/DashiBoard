@@ -30,6 +30,8 @@ const SUMMARIES: LoaderStore = [
   { name: 'cbwd', type: 'categorical', eltype: 'string', summary: ['NW', 'SE'] },
 ];
 
+// What `load-files` answers.
+const loaded = (summaries: unknown[]) => ({ summaries, issues: [] });
 const num = (name: string): LoaderStore[number] => ({ name, type: 'numerical', eltype: 'float', summary: { min: 0, max: 1 } });
 
 beforeEach(() => {
@@ -46,7 +48,7 @@ describe('Loader', () => {
     // Everything downstream reads columns from here: the variable pickers' `cols` vocabulary and
     // the filter panels both. If this does not land, the UI simply has no columns.
     postRequest.mockImplementation((page: string) =>
-      Promise.resolve(page === 'load-files' ? SUMMARIES : ['sample.csv']),
+      Promise.resolve(page === 'load-files' ? loaded(SUMMARIES) : ['sample.csv']),
     );
 
     const { getByText } = render(() => <Loader />);
@@ -87,7 +89,7 @@ describe('Loader', () => {
     // same columns → everything kept, nothing reported
     const served = [{ ...num('TEMP'), summary: { min: 0, max: 42 } }, num('cbwd')];
     postRequest.mockImplementation((page: string) =>
-      Promise.resolve(page === 'load-files' ? served : ['a.parquet']),
+      Promise.resolve(page === 'load-files' ? loaded(served) : ['a.parquet']),
     );
     const { getByText } = render(() => <Loader />);
     fireEvent.click(getByText('choose'));
@@ -101,7 +103,7 @@ describe('Loader', () => {
 
     // a table without cbwd → the cbwd filter is dropped and named; TEMP's stays
     postRequest.mockImplementation((page: string) =>
-      Promise.resolve(page === 'load-files' ? [num('TEMP'), num('No')] : ['a.parquet']),
+      Promise.resolve(page === 'load-files' ? loaded([num('TEMP'), num('No')]) : ['a.parquet']),
     );
     await flush();
     fireEvent.click(getByText(/^Load$/));
@@ -116,7 +118,7 @@ describe('a load that orphans a card\'s reference', () => {
     setDroppedReferences([]);
     await flush();
     postRequest.mockImplementation((page: string) =>
-      Promise.resolve(page === 'load-files' ? [num('TEMP')] : ['a.parquet']),
+      Promise.resolve(page === 'load-files' ? loaded([num('TEMP')]) : ['a.parquet']),
     );
     const { getByText } = render(() => <Loader />);
     fireEvent.click(getByText('choose'));
@@ -134,7 +136,7 @@ describe('a second load whose columns summarise identically', () => {
     // revision was counted off the summaries alone, so the second load left the grid showing the
     // first file's rows (measured 2026-09-21, and seen in a browser with same-summary-A/B).
     postRequest.mockImplementation((page: string) =>
-      Promise.resolve(page === 'load-files' ? structuredClone(SUMMARIES)
+      Promise.resolve(page === 'load-files' ? loaded(structuredClone(SUMMARIES))
         : page === 'fetch-data' ? { values: [], length: 0 } : ['sample.csv']));
     const fetches = () => postRequest.mock.calls.filter((c: unknown[]) => c[0] === 'fetch-data').length;
     const { getByText } = render(() => <Loader />);

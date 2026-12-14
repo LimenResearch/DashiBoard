@@ -259,6 +259,11 @@ end
             @test read(path1, String) == "x,y\n1,a\n2,b\n3,c\n"
             @test read(path2, String) == "x,y\n1,a\n2,b\n3,c\n"
             @test_warn "Schema will be ignored" DuckDBUtils.export_table(r, "FROM \"schm\".\"$(name)\"", path2; schema = "schm")
+            # A string option reaches `COPY` quoted, so a tab delimiter is written as one.
+            path4 = joinpath(dir, "table4.tsv")
+            DuckDBUtils.export_table(r, From(name), path4; schema = "schm", format = "csv", delimiter = "\t")
+            @test read(path4, String) == "x\ty\n1\ta\n2\tb\n3\tc\n"
+            @test DuckDBUtils.coltypes(r, name; schema = "schm") == [(name = "x", type = "BIGINT"), (name = "y", type = "VARCHAR")]
         end
         mktempdir() do data_dir
             db_path = joinpath(data_dir, "db.duckdb")

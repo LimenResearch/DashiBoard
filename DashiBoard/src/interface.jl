@@ -1,7 +1,3 @@
-const SELECT_CALLBACK = ScopedValue{Any}(Returns(nothing))
-const TRAIN_CALLBACK = ScopedValue{Any}(Returns(nothing))
-const EVAL_CALLBACK = ScopedValue{Any}(Returns(nothing))
-
 abstract type ValidatedCallable end
 
 # simple case: `x` is a callable and already validated struct
@@ -23,22 +19,105 @@ end
 
 @constructible TableConfig
 
+# `key_columns` as a request gives them, one column or a list, as a list.
+key_column_list(key_columns::AbstractString) = [key_columns]
+key_column_list(key_columns) = Vector{String}(key_columns)
+
+"""
+    LoadFiles(; files::FilesConfig, table::TableConfig, key_columns = String[])
+
+A load of files from the data directory. `key_columns` together identify one row and order its
+numbering; without them, rows are numbered as read. One column is kept as a list of one.
+"""
 @kwarg struct LoadFiles <: ValidatedCallable
     files::FilesConfig
     table::TableConfig
+    key_columns::Vector{String} = String[] &(lift = key_column_list,)
 end
 
 @constructible LoadFiles
 
-function ((; files, table)::LoadFiles)()
-    paths = data_path.(files.files)
-    DataIngestion.load_files(REPOSITORY[], paths, table.table; table.schema, row_number = table.id_var)
-    return DataIngestion.summarize(REPOSITORY[], table.table; table.schema)
+LoadFiles(files, table, key_columns::AbstractString) = LoadFiles(files, table, key_column_list(key_columns))
+
+"""
+    LoadSource(; source::StringDict, table::TableConfig, key_columns = String[])
+
+A load from a source only the store can read: `source` is passed to the store unread, and
+`key_columns` are as for [`LoadFiles`](@ref).
+"""
+@kwarg struct LoadSource <: ValidatedCallable
+    source::StringDict
+    table::TableConfig
+    key_columns::Vector{String} = String[] &(lift = key_column_list,)
 end
 
+@constructible LoadSource
+
+LoadSource(source, table, key_columns::AbstractString) = LoadSource(source, table, key_column_list(key_columns))
+
+fill_table!((; files, table, key_columns)::LoadFiles) = DataIngestion.load_files(
+    REPOSITORY[], data_path.(files.files), table.table;
+    table.schema, row_number = table.id_var, order_by = key_columns
+)
+
+fill_table!((; source, table, key_columns)::LoadSource) = DataIngestion.load_relation(
+    REPOSITORY[], source_reader(STORE[], source), table.table;
+    table.schema, row_number = table.id_var, order_by = key_columns
+)
+
+# Where a request names what was loaded.
+origin_pointer(::LoadFiles) = "/files"
+origin_pointer(::LoadSource) = "/source"
+
+# The issue a load answers with when its relation's columns refuse it: a column named as the row
+# id, which every join would silently use, or key columns the relation lacks.
+function column_issue(load::Union{LoadFiles, LoadSource}, (; reason, columns)::DataIngestion.ColumnError)
+    if reason == "reserved"
+        id_var = only(columns)
+        message = "column `$(id_var)` is reserved by DashiBoard; rename it before loading"
+        return issue(; pointer = origin_pointer(load), reason, severity = "error", found = id_var, message)
+    else
+        message = "key columns not in the data: $(join(columns, ", "))"
+        return issue(; pointer = "/key_columns", reason, severity = "error", found = columns, message)
+    end
+end
+
+"""
+    Loaded(; summaries, issues)
+
+What a load answers: a summary per column, and warnings on its `key_columns` ([`key_issues`](@ref)).
+"""
+@kwarg struct Loaded
+    summaries::Vector{VariableSummary}
+    issues::Vector{Any}
+end
+
+@constructible Loaded
+
+function (load::Union{LoadFiles, LoadSource})()
+    (; table) = load
+    # Runs after the route's `StructuredHandler` returned, so it answers with the load's kind itself.
+    try
+        fill_table!(load)
+    catch err
+        err isa DataIngestion.ColumnError || rethrow()
+        throw_failure(:load, RefusedError([column_issue(load, err)]))
+    end
+    record = write_load_record(REPOSITORY[], load)
+    summaries = DataIngestion.summarize(REPOSITORY[], table.table; table.schema)
+    return Loaded(; summaries, issues = key_issues(record))
+end
+
+"""
+    SelectionConfig(; filters, cols = nothing, configs = StringDict[])
+
+The rows a run selects: `filters` applied in order, keeping `cols` (all when `nothing`).
+`configs` are the filters as the request sent them, for a registry to record in that shape.
+"""
 @kwarg struct SelectionConfig
     filters::Vector{Filter}
     cols::Maybe{Vector{String}} = nothing
+    configs::Vector{StringDict} = StringDict[]
 end
 
 @constructible SelectionConfig
@@ -77,49 +156,111 @@ end
 @constructible PipelineConfig
 
 """
+    struct RunRecord
+        pipeline::PipelineConfig
+        filters::Vector{StringDict}
+        key_columns::Vector{String}
+        trained::Bool
+        from::Maybe{Int64}
+    end
+
+What a registry recorded of a run, as [`run_record`](@ref) answers it: `trained` says its
+weights were kept, `from` the run it took weights from. A later run naming it as `from_id` is
+checked and built from this alone.
+"""
+@kwarg struct RunRecord
+    pipeline::PipelineConfig
+    filters::Vector{StringDict} = StringDict[]
+    key_columns::Vector{String} = String[]
+    trained::Bool
+    from::Maybe{Int64} = nothing
+end
+
+@constructible RunRecord
+
+"""
     struct Result
         summaries::Vector{VariableSummary}
         visualization::String
         graph::String
         report::Vector{StringDict}
+        run_id::Maybe{Int64}
+        key_columns::Vector{String}
     end
 
-Structure to encode outcome of training or evaluation run.
+Structure to encode outcome of training or evaluation run. `run_id` is the registry's id, for a
+later run's `from_id` (`nothing` without a registry); `key_columns` are the load's, for a client to
+load new rows by the same key.
 """
 @kwarg struct Result
     report::Vector{StringDict}
     visualization::Vector{Maybe{String}}
     summaries::Vector{VariableSummary}
     graph::String
+    run_id::Maybe{Int64} = nothing
+    key_columns::Vector{String} = String[]
 end
 
 @constructible Result
 
+"""
+    RunPipeline(; table, proxy = table, pipeline, train, from_id = nothing, destination = nothing, from = nothing)
+
+A run of `pipeline` over `table`. `from_id` names the run whose weights this one starts from,
+and `from` is its record (`nothing` when unknown). `destination` is where the store writes the
+outputs (see [`output_destination`](@ref)).
+"""
 @kwarg struct RunPipeline
     table::TableConfig
     proxy::TableConfig = table
     pipeline::PipelineConfig
     train::Bool
+    from_id::Maybe{Int64} = nothing
+    destination::Maybe{StringDict} = nothing
+    from::Maybe{RunRecord} = nothing
 end
 
 @constructible RunPipeline
+
+# Whether two pipelines hold the same cards in the same order, compared parsed. Node ids are not
+# compared, as weights are set by position.
+function same_cards(p::Pipelines.Pipeline, trained::PipelineConfig, cols)
+    q = try
+        Pipelines.Pipeline(trained.nodes, trained.groups, cols)
+    catch exception
+        exception isa Exception || rethrow()
+        return false
+    end
+    parsed(n) = (typeof(Pipelines.get_card(n)), to_config(Pipelines.get_card(n)), n.train, n.update, n.invert)
+    return length(p.nodes) == length(q.nodes) && all(parsed(m) == parsed(n) for (m, n) in zip(p.nodes, q.nodes))
+end
 
 function get_thunk(rp::RunPipeline)
     table, proxy, config, train = rp.table, rp.proxy, rp.pipeline, rp.train
     may_refer = referable(config.nodes, config.groups)
     cols = DuckDBUtils.colnames(REPOSITORY[], proxy.table; proxy.schema)
+    key = read_load_record(REPOSITORY[], proxy)
+    key_columns = isnothing(key) ? String[] : key.key_columns
+
+    # A `pipeline` failure before the run, thrown as built: these routes answer through
+    # `ProbedThunk`, not a `StructuredHandler`.
+    refuse(issues) = throw(DashiBase.StructuredException(to_config((;
+        kind = "pipeline", cols, errors = [issue.message for issue in issues], issues, referable = may_refer,
+    ))))
 
     # Before building: see `empty_group_issues` for why construction cannot report this itself.
     # The cards' own schema failures go out in the same answer (`card_schema_issues`), groups
     # first as in the document.
     empty = empty_group_issues(config.groups)
-    if !isempty(empty)
-        issues = vcat(empty, card_schema_issues(config.nodes, config.groups, cols))
-        failure = (;
-            kind = "pipeline", cols,
-            errors = [issue.message for issue in issues], issues, referable = may_refer,
-        )
-        throw(DashiBase.StructuredException(to_config(failure)))
+    isempty(empty) || refuse(vcat(empty, card_schema_issues(config.nodes, config.groups, cols)))
+
+    # Here rather than at construction so the probe reports it too.
+    from_id_refused = from_id_issues(REGISTRY[], train, rp.from_id, rp.from)
+    isempty(from_id_refused) || refuse(from_id_refused)
+    try
+        output_destination(rp.destination, key)
+    catch exception
+        exception isa RefusedError ? refuse(exception.issues) : rethrow()
     end
 
     # Running is the one step nothing static can vet. The probe answers everything that can be
@@ -136,6 +277,12 @@ function get_thunk(rp::RunPipeline)
         failure = (; build_failure(config.nodes, config.groups, exception)..., cols, referable = may_refer)
         throw(DashiBase.StructuredException(to_config(failure)))
     end
+    # Weights are set by position, so a run from a trained one must hold the same cards.
+    if !isnothing(rp.from) && !same_cards(pipeline, rp.from.pipeline, cols)
+        message = "the pipeline differs from the one run $(rp.from_id) trained; send `from_id` alone to use it"
+        refuse([issue(; pointer = "/nodes", reason = "trained", severity = "error", message)])
+    end
+
     # Sent with every answer below, so a picker offers an item only what cannot make a loop.
 
     absent = Dict(Pipelines.unproduced_references(pipeline, cols))
@@ -183,7 +330,10 @@ function get_thunk(rp::RunPipeline)
 
     # Errors first, then warnings: a client reading the list top-down sees what blocks the run
     # before what merely deserves a look.
-    issues = vcat(unproduced_issues, unfit, overwrite_warnings(pipeline, cols))
+    issues = vcat(
+        unproduced_issues, unfit, overwrite_warnings(pipeline, cols),
+        key_issues(key), from_id_key_issues(rp.from_id, rp.from, key),
+    )
     probe = (;
         cols,
         nodes,
@@ -202,18 +352,16 @@ function get_thunk(rp::RunPipeline)
         throw(DashiBase.StructuredException(to_config(failure)))
     end
 
-    return ProbedThunk(probe) do
+    # `run_id` is the id the run is kept under: `nothing` keeps no weights.
+    return ProbedThunk(probe) do run_id
         return try
+            isnothing(rp.from_id) || load_weights!(STORE[], rp.from_id, pipeline.nodes)
             if train
-                Pipelines.train_evaljoin!(
-                    REPOSITORY[], pipeline, table.table, table.id_var;
-                    train_callback = TRAIN_CALLBACK[], eval_callback = EVAL_CALLBACK[], table.schema
-                )
+                Pipelines.train_evaljoin!(REPOSITORY[], pipeline, table.table, table.id_var; table.schema)
+                # After evaluation, not per node as each trains: evaluating replaces a node's state.
+                isnothing(run_id) || save_weights(STORE[], run_id, pipeline.nodes)
             else
-                Pipelines.evaljoin(
-                    REPOSITORY[], pipeline, table.table, table.id_var;
-                    eval_callback = EVAL_CALLBACK[], table.schema
-                )
+                Pipelines.evaljoin(REPOSITORY[], pipeline, table.table, table.id_var; table.schema)
             end
             # FIXME: this signature should include table, schema and id_var
             report = Pipelines.report(REPOSITORY[], pipeline.nodes)
@@ -222,7 +370,7 @@ function get_thunk(rp::RunPipeline)
             graph = sprint(Pipelines.graphviz, pipeline)
             # Recomputed: the pipeline has added its output columns since `available` was taken.
             summaries = DataIngestion.summarize(REPOSITORY[], table.table; table.schema)
-            Result(; report, visualization, summaries, graph)
+            Result(; report, visualization, summaries, graph, run_id, key_columns)
         catch exception
             exception isa Exception || rethrow()
             # Logged, unlike the probe's: this one was asked for deliberately, and an operator wants
@@ -235,14 +383,21 @@ function get_thunk(rp::RunPipeline)
     end
 end
 
+"""
+    ExportData(; table, destination, options, cols = nothing)
+
+Write `cols` of `table` to the file `destination` with the `COPY` `options`. Without `cols`,
+every column but the row id, which means nothing outside this table and a load would refuse.
+"""
 @kwarg struct ExportData <: ValidatedCallable
     table::TableConfig
     destination::String
-    format::String
+    options::NamedTuple
     cols::Maybe{Vector{String}} = nothing
 end
 
-function ((; table, destination, format, cols)::ExportData)()
-    q = isnothing(cols) ? From(table.table) : From(table.table) |> Select(args = Get.(cols))
-    return export_table(REPOSITORY[], q, destination; format, table.schema, use_tmp_file = false)
+function ((; table, destination, options, cols)::ExportData)()
+    names = something(cols, filter(!=(table.id_var), colnames(REPOSITORY[], table.table; table.schema)))
+    q = From(table.table) |> Select(args = Get.(names))
+    return export_table(REPOSITORY[], q, destination; options..., table.schema, use_tmp_file = false)
 end

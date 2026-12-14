@@ -1,0 +1,11 @@
+name = "QueueManager"
+uuid = "4a26e946-5c82-4973-bcbb-af9622d6ea90"
+version = "0.1.0"
+authors = ["Limen Research", "Mattia G. Bergomi", "Dario Sarra", "Pietro Vertechi"]
+
+[deps]
+Distributed = "8ba89e20-285c-5b6f-9357-94700520ee1b"
+
+[compat]
+Distributed = "1"
+julia = "1.12"

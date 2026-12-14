@@ -1,5 +1,6 @@
 using HTTP, DataIngestion, Pipelines, JSON, DBInterface, DataFrames
 using DashiBase: apply_handlers, JSONRequest, DashiBase
+using DuckDBUtils: Repository
 using ZipArchives: ZipReader, zip_names, zip_readentry
 using TOML: TOML
 using Sockets: Sockets
@@ -137,14 +138,14 @@ mktempdir() do ws
 
     pipeline_config = JSON.parsefile(joinpath(@__DIR__, "static", "pipeline.json"))
 
-    repo = DashiBoard.REPOSITORY[]
-    DataIngestion.load_files(repo, [abspath(data_dir, "pollution.csv")])
+    _repository = Repository()
+    DataIngestion.load_files(_repository, [abspath(data_dir, "pollution.csv")])
 
     filters = DataIngestion.Filter.(pipeline_config["filters"])
-    DataIngestion.select(repo, filters)
+    DataIngestion.select(_repository, filters)
 
     cards = Pipelines.Card.(pipeline_config["cards"])
-    Pipelines.train_evaljoin!(repo, Pipelines.Node.(cards), "selection", "No")
+    Pipelines.train_evaljoin!(_repository, Pipelines.Node.(cards), "selection", "No")
 
     static_directory = joinpath(@__DIR__, "..", "..", "static")
     model_dir = joinpath(static_directory, "model")
@@ -156,7 +157,7 @@ mktempdir() do ws
         @test_throws ArgumentError DashiBoard.pointer(:nowhere)
     end
 
-    handlers, stream_handlers, probe_handlers, scope = DashiBoard.get_handlers(
+    handlers, stream_handlers, scope = DashiBoard.get_handlers(
         ws;
         data_dir,
         pipeline_dir,
@@ -164,6 +165,10 @@ mktempdir() do ws
         model_dir,
         training_dir
     )
+
+    repository = Dict(scope)[DashiBoard.REPOSITORY] # repository in scope is the one in use
+
+    probe_handlers = DashiBase.probe_handlers(handlers)
 
     roundtrip(x) = JSON.parse(JSON.json(x))
 
@@ -432,7 +437,7 @@ mktempdir() do ws
                     "funnel" => Dict("order_by" => [Dict("cols" => "No")], "inputs" => [Dict("cols" => "TEMP")], "targets" => [Dict("cols" => "PRES")]),
                 )
             )
-            cols = DataIngestion.summarize(repo, "selection")
+            cols = DataIngestion.summarize(_repository, "selection")
             names = String[c.name for c in cols]
             built(model) = @with(
                 Pipelines.MODEL_DIR => dir, Pipelines.TRAINING_DIR => training_dir,
@@ -457,12 +462,12 @@ mktempdir() do ws
                 Pipelines.PARSER => boom_parser, Pipelines.MODEL_DIR => dir, Pipelines.TRAINING_DIR => training_dir,
                 Pipelines.Pipeline([merge(fit("boom"), Dict("card" => merge(fit("boom")["card"], Dict("model" => Dict("type" => "boom")))))], Dict{String, Any}(), names)
             )
-            @test isempty(@with(Pipelines.PARSER => boom_parser, DashiBoard.model_issues(repo, boom, "selection")))
+            @test isempty(@with(Pipelines.PARSER => boom_parser, DashiBoard.model_issues(_repository, boom, "selection")))
 
-            issue = only(DashiBoard.model_issues(repo, built("conv"), "selection"))
+            issue = only(DashiBoard.model_issues(_repository, built("conv"), "selection"))
             @test issue.pointer == "/nodes/0/card/model"
             @test issue.reason == "model" && issue.severity == "error"
-            @test isempty(DashiBoard.model_issues(repo, built("dense"), "selection"))
+            @test isempty(DashiBoard.model_issues(_repository, built("dense"), "selection"))
         end
     end
 
@@ -556,7 +561,8 @@ mktempdir() do ws
         resp, bytes = post("fetch-data", params, path)
         headers = resp["result"]
         tbl = JSON.parse(bytes)
-        df = DBInterface.execute(DataFrame, DashiBoard.REPOSITORY[], "FROM selection")
+
+        df = DBInterface.execute(DataFrame, repository, "FROM selection")
         @test tbl["length"] == nrow(df)
         @test [row["No"] for row in tbl["values"]] == df.No[11:60]
         @test headers == Dict(
@@ -568,7 +574,7 @@ mktempdir() do ws
         # emits bare `NaN`/`Infinity`, which a browser's JSON.parse rejects.
         # Julia's parser accepts those tokens, so this asserts on the text.
         DBInterface.execute(
-            Returns(nothing), DashiBoard.REPOSITORY[],
+            Returns(nothing), repository,
             """
             CREATE OR REPLACE TABLE selection AS
                 SELECT 'inf'::DOUBLE AS invalid, 'NaN'::DOUBLE AS bad, 2.5 AS good, 'x' AS s;
@@ -1000,7 +1006,7 @@ mktempdir() do ws
 
     # A data directory that does not exist answers an empty listing rather than failing it.
     @testset "a missing data directory" begin
-        nowhere, _, _, _scope = DashiBoard.get_handlers(joinpath(data_dir, "does-not-exist"); model_dir, training_dir)
+        nowhere, _, _scope = DashiBoard.get_handlers(joinpath(data_dir, "does-not-exist"); model_dir, training_dir)
         listed = caller(nowhere, _scope)("list-files", Dict())["result"]
         @test listed["files"] == []
     end
@@ -1012,7 +1018,7 @@ mktempdir() do ws
             p = Int(Sockets.getsockname(s)[2]); close(s); p
         end
         url = "http://127.0.0.1:$(port)/"
-        server = DashiBoard.launch(data_dir; port, async = true, model_dir, training_dir)
+        server = DashiBoard.launch(data_dir, repository; port, async = true, model_dir, training_dir)
         rpc(endpoint, method, params) = HTTP.post(
             url * endpoint; status_exception = false,
             body = JSON.json((; jsonrpc = "2.0", id = 1, method, params)),
@@ -1063,7 +1069,7 @@ mktempdir() do ws
             write(joinpath(ws, "data", "t.csv"), "a,b\n1,2\n")
             write(joinpath(ws, "pipeline", "sub", "p.json"), JSON.json(cards_doc))
             write(joinpath(ws, "filter", "f.json"), JSON.json(Dict("numerical" => Dict(), "categorical" => Dict())))
-            laid, _, _, _scope = DashiBoard.get_handlers(
+            laid, _, _scope = DashiBoard.get_handlers(
                 ws; model_dir, training_dir,
                 data_dir = joinpath(ws, "data"), pipeline_dir = joinpath(ws, "pipeline"), filter_dir = joinpath(ws, "filter"),
             )
@@ -1089,7 +1095,7 @@ mktempdir() do ws
             # reach and the general route may not.
             elsewhere = mktempdir()
             model_text = read(joinpath(model_dir, "dense.toml"), String)
-            _handlers, _, _, _scope = DashiBoard.get_handlers(ws; model_dir = elsewhere, training_dir)
+            _handlers, _, _scope = DashiBoard.get_handlers(ws; model_dir = elsewhere, training_dir)
             apost = caller(_handlers, _scope)
             @test haskey(apost("write-model", Dict("path" => "m.toml", "text" => model_text)), "result")
             @test apost("read-model", Dict("path" => "m.toml"))["result"]["parsed"]["name"] == "basic"

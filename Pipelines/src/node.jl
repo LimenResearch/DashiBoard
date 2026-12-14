@@ -8,6 +8,8 @@ StateRef() = StateRef(nothing, nothing)
 struct Node
     card::Card
     id::String
+    node_id::Maybe{Int64}
+    from_id::Maybe{Int64}
     update::Bool
     train::Bool
     invert::Bool
@@ -16,6 +18,8 @@ struct Node
     function Node(
             card::Card,
             id::AbstractString,
+            node_id::Maybe{Integer},
+            from_id::Maybe{Integer},
             update::Bool,
             train::Bool,
             invert::Bool,
@@ -26,7 +30,7 @@ struct Node
             invertible(card) || throw(ArgumentError("Card `$(card)` is not invertible"))
             train && throw(ArgumentError("Cannot train an inverted node"))
         end
-        return new(card, id, update, train, invert, label, state)
+        return new(card, id, node_id, from_id, update, train, invert, label, state)
     end
 end
 
@@ -34,6 +38,8 @@ function update_node(
         n::Node;
         card::Card = n.card,
         id::AbstractString = n.id,
+        node_id::Maybe{Integer} = n.node_id,
+        from_id::Maybe{Integer} = n.from_id,
         update::Bool = n.update,
         train::Bool = n.train,
         invert::Bool = n.invert,
@@ -41,7 +47,7 @@ function update_node(
         state::StateRef = StateRef(get_model(n), get_state(n)) # avoid linking
     )
 
-    return Node(card, id, update, train, invert, label, state)
+    return Node(card, id, node_id, from_id, update, train, invert, label, state)
 end
 
 """
@@ -57,10 +63,12 @@ Generate a `Node` object from a [`Card`](@ref).
 function Node(
         card::Card, state::StateRef = StateRef();
         id::AbstractString = "",
+        node_id::Maybe{Integer} = nothing,
+        from_id::Maybe{Integer} = nothing,
         update::Bool = true, train::Bool = true,
         label::AbstractString = get_default_label(card)
     )
-    return Node(card, id, update, train, false, label, state)
+    return Node(card, id, node_id, from_id, update, train, false, label, state)
 end
 
 get_id(d::AbstractDict)::String = get(d, "id", "")
@@ -68,9 +76,11 @@ get_id(d::AbstractDict)::String = get(d, "id", "")
 function Node(d::AbstractDict; update::Bool = true)
     card = Card(d["card"])
     id::String = get_id(d)
+    node_id::Maybe{Int64} = get(d, "node_id", nothing)
+    from_id::Maybe{Int64} = get(d, "from_id", nothing)
     label::String = get(() -> get_default_label(card), d, "label")
     train::Bool = get(d, "train", true)
-    return Node(card; id, update, train, label)
+    return Node(card; id, node_id, from_id, update, train, label)
 end
 
 get_card(node::Node) = node.card

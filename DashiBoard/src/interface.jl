@@ -100,15 +100,12 @@ end
     proxy::TableConfig = table
     pipeline::PipelineConfig
     train::Bool
-    from_id::Maybe{Int64} = nothing
-    run_id::Maybe{Int64} = nothing
 end
 
 @constructible RunPipeline
 
 function get_thunk(rp::RunPipeline)
-    table, proxy, config, train, from_id, run_id =
-        rp.table, rp.proxy, rp.pipeline, rp.train, rp.from_id, rp.run_id
+    table, proxy, config, train = rp.table, rp.proxy, rp.pipeline, rp.train
     may_refer = referable(config.nodes, config.groups)
     repository, store = REPOSITORY[], STORE[]
     cols = DuckDBUtils.colnames(repository, proxy.table; proxy.schema)
@@ -207,18 +204,28 @@ function get_thunk(rp::RunPipeline)
     end
 
     return ProbedThunk(probe) do
+        # TODO: consider saving and loading state as well
+        _train_callback, _eval_callback = TRAIN_CALLBACK[], EVAL_CALLBACK[]
+        train_callback = function (node)
+            _train_callback(node)
+            isnothing(node.node_id) || save_weights(store, node)
+            return
+        end
+        eval_callback = _eval_callback
+
         return try
-            isnothing(from_id) || load_weights!(store, from_id, pipeline.nodes)
+            for node in pipeline.nodes
+                isnothing(node.from_id) || load_weights!(store, node)
+            end
             if train
                 Pipelines.train_evaljoin!(
                     repository, pipeline, table.table, table.id_var;
-                    train_callback = TRAIN_CALLBACK[], eval_callback = EVAL_CALLBACK[], table.schema
+                    train_callback, eval_callback, table.schema
                 )
-                isnothing(run_id) || save_weights(store, run_id, pipeline.nodes)
             else
                 Pipelines.evaljoin(
                     repository, pipeline, table.table, table.id_var;
-                    eval_callback = EVAL_CALLBACK[], table.schema
+                    eval_callback, table.schema
                 )
             end
             # FIXME: this signature should include table, schema and id_var

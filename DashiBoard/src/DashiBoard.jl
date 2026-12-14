@@ -44,7 +44,7 @@ using DuckDBUtils: Repository, export_table, to_nrow, colnames, DuckDBUtils
 
 using DataIngestion: data_path, Filter, VariableSummary, DataIngestion
 
-using Pipelines: Pipelines, Parser, default_parser
+using Pipelines: Pipelines, Parser, default_parser, Node
 
 using StreamlinerCore: StreamlinerCore
 

@@ -73,17 +73,11 @@ end
 """
     writable_destination(spec, base; what, check = identity, field = "path", pointer = "/" * field) -> String
 
-The file `spec[field]` names, as an absolute path under `base` that a client may write: the one
-preamble of every route that writes a file, and of a run's file destination. Refused, as a
-`RefusedError` with one issue at `pointer`, when the path is
-
-- `reserved`: hidden, or the workspace file (see [`writable`](@ref));
-- `outside`: absolute, or leaving `base`, which `what` names (see [`resolve_in`](@ref));
-- `exists`: an existing file, unless `spec["overwrite"]` is `true`.
-
-`check(full)` runs between the last two, for what the route itself requires of the file (its
-extension, say), and throws its own refusal. Nothing is written or made here, so the probe can
-call it: the folder is made by whoever writes.
+The absolute path under `base` that `spec[field]` names, checked for a client to write.
+Refused, as a `RefusedError` with one issue at `pointer`, when the path is `reserved` (see
+[`writable`](@ref)), `outside` `base` (see [`resolve_in`](@ref)), or `exists` without
+`spec["overwrite"] === true`. `check(full)` runs before the last, for the route's own requirements.
+Nothing is written or made, so the probe can call it.
 """
 function writable_destination(
         spec::AbstractDict, base::AbstractString;
@@ -104,13 +98,8 @@ function writable_destination(
     return full
 end
 
-"""
-    table_format(pointer) -> check
-
-A `check` for [`writable_destination`](@ref): the file is one of the formats a load reads back
-(`DataIngestion.is_writable`), so a written table can be loaded to chain a pipeline on it.
-Refused with reason `format`.
-"""
+# A `check` for `writable_destination`: a format a load reads back, so a written table can chain
+# a pipeline. Refused with reason `format`.
 table_format(pointer::AbstractString) = function (full)
     DataIngestion.is_writable(full) && return
     message = "`$(basename(full))`: a table is written as one of the formats a load reads"
@@ -377,7 +366,7 @@ function load_files(spec::AbstractDict)
 end
 
 function load_source(spec::AbstractDict)
-    # Refused before anything runs, so the probe says it too: without a store, only files load.
+    # Refused before anything runs, so the probe says it too.
     isnothing(STORE[]) && throw(ArgumentError("a source was named, but no store is set"))
     source = spec["source"]
     table = TableConfig(table = "source", id_var = ID_VAR[])
@@ -387,14 +376,10 @@ end
 """
     export_selection(spec)
 
-The `export-table` route: write the working table of the last run (the filtered source with every
-column, and the run's outputs) to `spec["path"]` in the data directory, in the format its extension
-names, and answer `{path, columns: [{name, type}]}`. Only formats a load reads are written (csv, tsv,
-parquet, json), so the file can be loaded again to chain a pipeline on these outputs. The row id is
-left out: it means nothing outside this table, and a file carrying it would be refused at load.
-
-Refuses as [`writable_destination`](@ref) does, at `/path`: an existing file unless `overwrite` is
-`true`, as `write-document` does.
+The `export-table` route: write the last run's working table to `spec["path"]` in the data
+directory, in the format its extension names, and answer `{path, columns: [{name, type}]}`.
+The row id is left out, as by [`ExportData`](@ref).
+Refuses as [`writable_destination`](@ref) does, at `/path`.
 """
 function export_selection(spec::AbstractDict)
     path = spec["path"]
@@ -701,11 +686,9 @@ end
 """
     from_id_issues(registry, train::Bool, from_id, from::Maybe{RunRecord}) -> Vector
 
-The run whose weights this one uses. With a registry, an evaluation without training names it:
-there are none in the request otherwise. When named, a store must be set to load its weights
-(reason `store`), and `from`, what the registry recorded of it, must say it was trained (reason
-`missing` when it does not, or the registry does not know the run). `registry` is only asked
-whether it is set: the record was fetched once, with the request.
+Issues for the run whose weights this one uses. With a registry, an evaluation must name it
+(reason `required`); once named, a store must be set (`store`) and `from`, its record, must say
+it was trained (`missing`). `registry` is only asked whether it is set.
 """
 function from_id_issues(registry, train::Bool, from_id, from::Maybe{RunRecord})
     if isnothing(from_id)
@@ -734,12 +717,8 @@ function from_id_issues(registry, train::Bool, from_id, from::Maybe{RunRecord})
     ]
 end
 
-"""
-    from_id_key_issues(from_id, from::Maybe{RunRecord}, key::Maybe{LoadRecord}) -> Vector
-
-A warning when `from`, the run named by `from_id`, read rows keyed by other columns than this
-load's: its predictions are still made, but whoever joins them back must use this load's key.
-"""
+# A warning when `from` read rows keyed otherwise than this load: whoever joins the predictions
+# back must use this load's key.
 function from_id_key_issues(from_id, from::Maybe{RunRecord}, key::Maybe{LoadRecord})
     isnothing(from) && return []
     trained = from.key_columns
@@ -831,10 +810,8 @@ function execute_pipeline(spec::AbstractDict; train::Bool)
     filters = Filter.(configs)
     select = SelectData(source = src, destination = dst, selection = SelectionConfig(; filters, configs))
     from_id = get(spec, "from_id", nothing)
-    # A run named by `from_id` lends its pipeline with its weights: sent without one, the run uses
-    # it; sent with one, the probe holds the two to be the same. Never its filters, which select
-    # the rows it trained on, not the rows this run is for. This is the request's one registry
-    # lookup: the probe and the run check `from_id` against it.
+    # A run named by `from_id` lends its pipeline when none is sent, never its filters: those
+    # select the rows it trained on. The request's one registry lookup.
     from = isnothing(from_id) ? nothing : run_record(REGISTRY[], from_id)
     sent = haskey(spec, "nodes")
     run = RunPipeline(;
@@ -848,8 +825,6 @@ function execute_pipeline(spec::AbstractDict; train::Bool)
         run_id = issue_run_id(REGISTRY[])
         select_thunk()
         result = pipeline_thunk(run_id)
-        # What the run's rows were loaded from, for the registry: kept on the table, so a restart
-        # keeps it too.
         load = read_load_record(REPOSITORY[], src)
         write_run_outputs(run, dst, output_columns(load, probe), load)
         record_run(REGISTRY[], run_id, select, run, probe, result, load)
@@ -857,45 +832,29 @@ function execute_pipeline(spec::AbstractDict; train::Bool)
     end
 end
 
-"""
-    output_columns(load::Maybe{LoadRecord}, probe) -> Vector{String}
-
-The columns a run's outputs are written with: the load's key, the columns the pipeline read and
-those it wrote. Rows are found by their key outside DashiBoard, so the row id, which means nothing
-outside this table, only stands in for a missing key.
-"""
+# The columns a run's outputs are written with. The row id means nothing outside this table, so
+# it only stands in for a missing key.
 function output_columns(load::Maybe{LoadRecord}, probe)
     key_columns = isnothing(load) ? String[] : load.key_columns
     cols = union(key_columns, probe.source_vars, probe.output_vars)
     return isempty(key_columns) ? union!(cols, [ID_VAR[]]) : cols
 end
 
-"""
-    is_file_destination(destination, load::Maybe{LoadRecord}) -> Bool
-
-Whether a run's `destination` is a file in the data directory: a run on files writes a file,
-unless its destination names a `database`; a run on a source writes a table where the source is,
-which the store alone knows.
-"""
+# A run on files writes a file in the data directory unless it names a `database`; a run on a
+# source writes where the source is.
 is_file_destination(destination::AbstractDict, load::Maybe{LoadRecord}) =
     !haskey(destination, "database") && (isnothing(load) || isnothing(load.source))
 
 """
     output_destination(destination, load::Maybe{LoadRecord}) -> Maybe{StringDict}
 
-Where a run writes its outputs: `nothing` when it names none, and otherwise `destination` as the
+Where a run writes its outputs: `nothing` when it names no `target`, else `destination` as the
 store is given it, a file's `"target"` resolved to its absolute path in the data directory.
-The request names a file by its `target` path relative to the data directory, with `overwrite`
-beside it, or, with a `database`, a table by name.
-
-Refused, as a `RefusedError` with one issue at `/destination/target`, with the reasons of
-[`writable_destination`](@ref) (`reserved`, `outside`, `exists`), `format` for a file a load could
-not read back (see [`table_format`](@ref)), and at `/destination` with `store` when no store is set
-to write it. Asked by the probe and again by the run, just before it writes.
+Refused as [`writable_destination`](@ref) and `table_format` do, at `/destination/target`,
+and at `/destination` with `store` when no store is set.
 """
 function output_destination(destination::Maybe{AbstractDict}, load::Maybe{LoadRecord})
     isnothing(destination) && return nothing
-    # A run that names no destination exports nothing.
     isempty(get(destination, "target", "")) && return nothing
     if isnothing(STORE[])
         message = "a destination was named, but no store is set to write it"
@@ -910,12 +869,7 @@ function output_destination(destination::Maybe{AbstractDict}, load::Maybe{LoadRe
     return merge(StringDict(destination), StringDict("target" => full))
 end
 
-"""
-    write_run_outputs(run::RunPipeline, table::TableConfig, cols, load::Maybe{LoadRecord})
-
-Write `cols` of the run's `table` to its destination, through the store's [`write_outputs`](@ref).
-The run itself succeeded, so a failure here answers as its own kind, `export`.
-"""
+# The run itself succeeded, so a failure writing its outputs answers as its own kind, `export`.
 function write_run_outputs(run::RunPipeline, table::TableConfig, cols::AbstractVector, load::Maybe{LoadRecord})
     try
         destination = output_destination(run.destination, load)
@@ -930,13 +884,8 @@ function write_run_outputs(run::RunPipeline, table::TableConfig, cols::AbstractV
     return
 end
 
-"""
-    record_run(registry, run_id, select::SelectData, run::RunPipeline, probe, result::Result, load::Maybe{LoadRecord})
-
-Record a finished run with [`log_eval`](@ref). It is recorded as trained only if it trained and
-a store kept its weights, as a later run naming it loads them from the store. The run itself
-succeeded, so a failure here answers as its own kind, `record`.
-"""
+# Recorded as trained only if a store kept its weights for a later run. The run itself succeeded,
+# so a failure answers as its own kind, `record`.
 function record_run(registry, run_id, select::SelectData, run::RunPipeline, probe, result::Result, load::Maybe{LoadRecord})
     try
         trained = run.train && !isnothing(STORE[])
@@ -952,9 +901,9 @@ end
 """
     get_run(spec)
 
-The `get-run` route: what the registry recorded of run `spec["run_id"]`, as
-`{run_id, nodes, groups, filters, key_columns, trained, from}`, for a client to show what an id it
-kept refers to. An id the registry does not know, or a server without one, is refused.
+The `get-run` route: the registry's record of `spec["run_id"]`, as
+`{run_id, nodes, groups, filters, key_columns, trained, from}`. Refused for an unknown id or
+without a registry.
 """
 function get_run(spec::AbstractDict)
     run_id = spec["run_id"]

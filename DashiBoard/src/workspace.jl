@@ -21,8 +21,7 @@ end
     training::String = "training"
 end
 
-# `row_id` is the column name DashiBoard reserves for its row id: a deployment loading tables that
-# carry their own `_id` (MongoDB exports, say) names another.
+# `row_id` renames the row id's column, for tables that carry their own `_id`.
 @kwarg struct WorkspaceConfig
     row_id::String = DEFAULT_ROW_ID
     extensions::Dict{String, ExtensionConfig} = Dict{String, ExtensionConfig}()
@@ -34,8 +33,8 @@ end
 # know, or a value of the wrong kind, would otherwise be skipped or fail somewhere unrelated.
 @constructible WorkspaceConfig
 
-# An entry no field reads is refused rather than skipped, so a misspelt table or key is named
-# instead of silently meaning the default. An extension's `options` is its own and not checked.
+# An unknown entry is refused, so a misspelt key is named rather than meaning the default.
+# An extension's `options` is its own and not checked.
 function StructUtils.unknownfield(
         ::DashiBase.DashiStyle, ::Type{T}, key, value
     ) where {T <: Union{WorkspaceConfig, ServerConfig, DirectoriesConfig, ExtensionConfig}}
@@ -106,10 +105,9 @@ end
 """
     tracking(m, workspace, extensions) -> (; store, registry)
 
-The store and registry of the one listed extension that keeps runs: the module of that name in
-`m` that defines `tracking(workspace, options)`, called with its entry's `options`. Found here, so
-whoever serves a workspace gets them from its file alone. Without one, runs keep and record
-nothing; two are refused, as each would hold only part of a run.
+The store and registry of the one listed extension whose module in `m` defines
+`tracking(workspace, options)`, called with its entry's `options`. Without one, both are
+`nothing`; two are refused, as each would hold only part of a run.
 """
 function tracking(m::Module, workspace::AbstractString, extensions::AbstractDict)
     trackers = [(ext, cfg) for (ext, cfg) in pairs(extensions) if isdefined(getglobal(m, Symbol(ext)), :tracking)]

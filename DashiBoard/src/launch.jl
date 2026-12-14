@@ -104,9 +104,8 @@ Five directories say where each kind of file is: `data_dir` the tables, `pipelin
 the workspace itself, which is a flat folder with everything in it; `serve_deployment` is where a
 deployment's layout and `dashiboard.toml` turn into these keywords. `extensions` and
 `extension_of` are the extensions loaded and what each registered, for a download to name them.
-`store` and `registry` are a plugin's `AbstractStore` and `AbstractRegistry`; without them, runs
-keep nothing beyond the request and record nothing. `row_id` is the column name DashiBoard reserves
-for its row id; a source with a column of that name is refused at load.
+`store` and `registry` are a plugin's `AbstractStore` and `AbstractRegistry`. `row_id` is the
+column name reserved for the row id; a source with a column of that name is refused at load.
 """
 function launch(
         workspace::AbstractString;

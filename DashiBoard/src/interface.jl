@@ -19,17 +19,15 @@ end
 
 @constructible TableConfig
 
-# `key_columns` as a request gives them, one column or a list in numbering order, as a list: from
-# a dict through the field's `lift`, from keywords through the positional methods below.
+# `key_columns` as a request gives them, one column or a list, as a list.
 key_column_list(key_columns::AbstractString) = [key_columns]
 key_column_list(key_columns) = Vector{String}(key_columns)
 
 """
     LoadFiles(; files::FilesConfig, table::TableConfig, key_columns = String[])
 
-A load of files from the data directory. `key_columns` are the columns that together identify one
-row, in the order rows are numbered; without them, rows are numbered in the order they are read.
-A request gives them as one column or a list; one column is kept as a list of one.
+A load of files from the data directory. `key_columns` together identify one row and order its
+numbering; without them, rows are numbered as read. One column is kept as a list of one.
 """
 @kwarg struct LoadFiles <: ValidatedCallable
     files::FilesConfig
@@ -44,9 +42,8 @@ LoadFiles(files, table, key_columns::AbstractString) = LoadFiles(files, table, k
 """
     LoadSource(; source::StringDict, table::TableConfig, key_columns = String[])
 
-A load from a source only the store can read, an external database table say. DashiBoard passes
-`source` to the store without reading it, and the table comes out as a file load's would, with
-`key_columns` as for [`LoadFiles`](@ref).
+A load from a source only the store can read: `source` is passed to the store unread, and
+`key_columns` are as for [`LoadFiles`](@ref).
 """
 @kwarg struct LoadSource <: ValidatedCallable
     source::StringDict
@@ -58,8 +55,6 @@ end
 
 LoadSource(source, table, key_columns::AbstractString) = LoadSource(source, table, key_column_list(key_columns))
 
-# Both loads are `DataIngestion.load_relation`: files through their reader, a source through the
-# relation the store names.
 fill_table!((; files, table, key_columns)::LoadFiles) = DataIngestion.load_files(
     REPOSITORY[], data_path.(files.files), table.table;
     table.schema, row_number = table.id_var, order_by = key_columns
@@ -74,9 +69,8 @@ fill_table!((; source, table, key_columns)::LoadSource) = DataIngestion.load_rel
 origin_pointer(::LoadFiles) = "/files"
 origin_pointer(::LoadSource) = "/source"
 
-# A load the relation's columns refuse, before anything is written, as the issue the route answers
-# with: a column named as the row id, which DuckDB would keep while renaming the row id so every
-# join would silently use the source's values; or key columns the relation does not have.
+# The issue a load answers with when its relation's columns refuse it: a column named as the row
+# id, which every join would silently use, or key columns the relation lacks.
 function column_issue(load::Union{LoadFiles, LoadSource}, (; reason, columns)::DataIngestion.ColumnError)
     if reason == "reserved"
         id_var = only(columns)
@@ -91,8 +85,7 @@ end
 """
     Loaded(; summaries, issues)
 
-What a load answers: a summary per column, and warnings on its `key_columns` (see
-[`key_issues`](@ref)).
+What a load answers: a summary per column, and warnings on its `key_columns` ([`key_issues`](@ref)).
 """
 @kwarg struct Loaded
     summaries::Vector{VariableSummary}
@@ -103,8 +96,7 @@ end
 
 function (load::Union{LoadFiles, LoadSource})()
     (; table) = load
-    # The load runs after its route's `StructuredHandler` has returned, so a refusal answers with
-    # the load routes' kind itself.
+    # Runs after the route's `StructuredHandler` returned, so it answers with the load's kind itself.
     try
         fill_table!(load)
     catch err
@@ -119,9 +111,8 @@ end
 """
     SelectionConfig(; filters, cols = nothing, configs = StringDict[])
 
-The rows a run selects: `filters` applied in order, keeping the columns `cols` (all of them when
-`nothing`). `configs` are the dicts the request gave `filters` as, each with its `"type"`, so a
-registry records a filter in the shape a request sends it.
+The rows a run selects: `filters` applied in order, keeping `cols` (all when `nothing`).
+`configs` are the filters as the request sent them, for a registry to record in that shape.
 """
 @kwarg struct SelectionConfig
     filters::Vector{Filter}
@@ -173,11 +164,9 @@ end
         from::Maybe{Int64}
     end
 
-What a registry recorded of a run, as [`run_record`](@ref) answers it: the `pipeline` it ran, the
-`filters` that selected its rows, the `key_columns` of the load it read, whether its weights were
-kept (`trained`), and the run it took weights `from`. A later run naming it as `from_id` is
-checked and built from this alone. Defined here rather than in `registry.jl`, as it holds a
-`PipelineConfig` and a `RunPipeline` holds it.
+What a registry recorded of a run, as [`run_record`](@ref) answers it: `trained` says its
+weights were kept, `from` the run it took weights from. A later run naming it as `from_id` is
+checked and built from this alone.
 """
 @kwarg struct RunRecord
     pipeline::PipelineConfig
@@ -199,9 +188,9 @@ end
         key_columns::Vector{String}
     end
 
-Structure to encode outcome of training or evaluation run. `run_id` is the id the registry issued, for a
-later run to name as `from_id`; `nothing` without a registry. `key_columns` are those of the load the
-run read: what a client keeps with the model, to load new rows by the same key when predicting.
+Structure to encode outcome of training or evaluation run. `run_id` is the registry's id, for a
+later run's `from_id` (`nothing` without a registry); `key_columns` are the load's, for a client to
+load new rows by the same key.
 """
 @kwarg struct Result
     report::Vector{StringDict}
@@ -218,9 +207,8 @@ end
     RunPipeline(; table, proxy = table, pipeline, train, from_id = nothing, destination = nothing, from = nothing)
 
 A run of `pipeline` over `table`. `from_id` names the run whose weights this one starts from,
-evaluated as trained there or trained further; `from` is what the registry recorded of that run,
-fetched once per request, `nothing` when it does not know it. `destination` is where the run's
-outputs are written, by the store (see [`output_destination`](@ref)).
+and `from` is its record (`nothing` when unknown). `destination` is where the store writes the
+outputs (see [`output_destination`](@ref)).
 """
 @kwarg struct RunPipeline
     table::TableConfig
@@ -234,10 +222,8 @@ end
 
 @constructible RunPipeline
 
-# Whether two pipelines hold the same cards in the same order: compared parsed, so key order,
-# defaults spelled out and selectors resolving to the same columns do not count as differences.
-# Node ids are not compared, as weights are set by position.
-# A trained pipeline the columns cannot resolve is not the one that resolved.
+# Whether two pipelines hold the same cards in the same order, compared parsed. Node ids are not
+# compared, as weights are set by position.
 function same_cards(p::Pipelines.Pipeline, trained::PipelineConfig, cols)
     q = try
         Pipelines.Pipeline(trained.nodes, trained.groups, cols)
@@ -253,13 +239,11 @@ function get_thunk(rp::RunPipeline)
     table, proxy, config, train = rp.table, rp.proxy, rp.pipeline, rp.train
     may_refer = referable(config.nodes, config.groups)
     cols = DuckDBUtils.colnames(REPOSITORY[], proxy.table; proxy.schema)
-    # The record of the loaded table, which the run's own table was selected from.
     key = read_load_record(REPOSITORY[], proxy)
     key_columns = isnothing(key) ? String[] : key.key_columns
 
-    # A refusal of the document before it runs: a `pipeline` failure with the columns and the
-    # referable items, so a form marks the cards as it does for a schema failure. Thrown as built,
-    # since the pipeline routes answer through `ProbedThunk` rather than a `StructuredHandler`.
+    # A `pipeline` failure before the run, thrown as built: these routes answer through
+    # `ProbedThunk`, not a `StructuredHandler`.
     refuse(issues) = throw(DashiBase.StructuredException(to_config((;
         kind = "pipeline", cols, errors = [issue.message for issue in issues], issues, referable = may_refer,
     ))))
@@ -273,7 +257,6 @@ function get_thunk(rp::RunPipeline)
     # Here rather than at construction so the probe reports it too.
     from_id_refused = from_id_issues(REGISTRY[], train, rp.from_id, rp.from)
     isempty(from_id_refused) || refuse(from_id_refused)
-    # The same for where the outputs go: the run asks again just before it writes.
     try
         output_destination(rp.destination, key)
     catch exception
@@ -294,8 +277,7 @@ function get_thunk(rp::RunPipeline)
         failure = (; build_failure(config.nodes, config.groups, exception)..., cols, referable = may_refer)
         throw(DashiBase.StructuredException(to_config(failure)))
     end
-    # Weights are set by position: an evaluation of a trained run evaluates that run's cards, the
-    # recorded ones or, if the request sent its own, the same ones.
+    # Weights are set by position, so a run from a trained one must hold the same cards.
     if !isnothing(rp.from) && !same_cards(pipeline, rp.from.pipeline, cols)
         message = "the pipeline differs from the one run $(rp.from_id) trained; send `from_id` alone to use it"
         refuse([issue(; pointer = "/nodes", reason = "trained", severity = "error", message)])
@@ -404,9 +386,8 @@ end
 """
     ExportData(; table, destination, options, cols = nothing)
 
-Write the columns `cols` of `table` to the file `destination`, with the `COPY` options `options`
-(see `DataIngestion.writer_options`). Without `cols`, every column but the row id, which means
-nothing outside this table and would be refused when the file is loaded again.
+Write `cols` of `table` to the file `destination` with the `COPY` `options`. Without `cols`,
+every column but the row id, which means nothing outside this table and a load would refuse.
 """
 @kwarg struct ExportData <: ValidatedCallable
     table::TableConfig

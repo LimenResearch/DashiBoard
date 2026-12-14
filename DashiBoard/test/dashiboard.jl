@@ -374,8 +374,7 @@ mktempdir() do ws
         @test isempty(resp["result"]["issues"])
     end
 
-    # Rows are numbered by the key, whatever order the file has them in; a key that does not
-    # identify every row loads anyway, with a warning per shortfall, counted.
+    # Rows are numbered by the key; a key that does not identify every row loads with warnings.
     @testset "key_columns" begin
         write(joinpath(data_dir, "keys.csv"), "k,g\n3,x\n1,x\n2,y\n,y\n")
         write(joinpath(data_dir, "reserved.csv"), "_id,a\n1,2\n")
@@ -399,7 +398,7 @@ mktempdir() do ws
             refused = post("load-files", Dict("files" => ["reserved.csv"]))["error"]["data"]
             @test refused["kind"] == "load"
             @test (only(refused["issues"])["pointer"], only(refused["issues"])["reason"]) == ("/files", "reserved")
-            # A key column the data does not have is refused as well, and the table keeps its last load.
+            # So is a key column the data lacks, and the table keeps its last load.
             refused = post("load-files", Dict("files" => ["keys.csv"], "key_columns" => ["k", "kk"]))["error"]["data"]
             @test refused["kind"] == "load"
             missing_key = only(refused["issues"])
@@ -682,8 +681,7 @@ mktempdir() do ws
         @test tbl["values"][1]["s"] == "x"
     end
 
-    # The working table of a run, written as a file a load can read again: every column
-    # but the row id, in the format the extension names.
+    # The working table of a run, written as a file a load can read again.
     @testset "export-table" begin
         ran = post("train-evaluate-pipeline", JSON.parsefile(joinpath(@__DIR__, "static", "pipeline-groups.json")))["result"]
         exported = post("export-table", Dict("path" => "out/selection.parquet"))["result"]
@@ -1173,8 +1171,7 @@ mktempdir() do ws
     end
 
     # With a layout, a file is offered for what its folder says it is, as long as its content
-    # agrees; one whose content says otherwise is reported, not offered. It loads a table of its
-    # own over the one the testsets above read.
+    # agrees; one whose content says otherwise is reported, not offered. Loads a table of its own.
     @testset "files by folder" begin
         mktempdir() do ws
             for d in ("data", "pipeline/sub", "filter")
@@ -1222,8 +1219,7 @@ mktempdir() do ws
         end
     end
 
-    # What a plugin sees: a store keeping weights between requests, a registry recording each step
-    # under the run's id. Last, as it loads tables of its own.
+    # What a plugin sees. Last, as it loads tables of its own.
     store, registry = MemoryStore(Dict()), Recorder(0, [], false, 0)
     _handlers, _, _probes, _scope = DashiBoard.get_handlers(ws; data_dir, store, registry)
     spost, sprobe = caller(_handlers, _scope), caller(_probes, _scope)
@@ -1242,14 +1238,12 @@ mktempdir() do ws
     @testset "a run is recorded under one id" begin
         @test haskey(loaded_files, "result")
         @test resp["result"]["run_id"] == 1
-        # One id for the whole run, issued when it ran; a load belongs to no run, and the run is
-        # given the record kept on the table it was loaded into.
+        # One id per run; a load belongs to no run, and its record is given to the run.
         @test registry.log == [(:eval, 1)]
         @test RUN_LOADS[1].files == [joinpath(data_dir, "store.csv")]
     end
 
-    # Evaluated on twice the rows with run 1's weights: the first five rescale exactly as they did
-    # when trained, which retraining on all ten would not.
+    # With run 1's weights, the first five rows rescale as when trained; retraining would not.
     @testset "an evaluation reuses a run's weights" begin
         @test haskey(spost("evaluate-pipeline", merge(upto(10), Dict("from_id" => 1))), "result")
         @test first(rescaled(), 5) == after_training
@@ -1263,8 +1257,7 @@ mktempdir() do ws
         @test unknown["pointer"] == "/from_id"
         @test unknown["reason"] == "missing"
 
-        # Without a store no weights can be loaded, so none are named; and a run trained without
-        # one kept none, so it is recorded as not trained.
+        # Without a store, no run is named, and a trained run is recorded as not trained.
         _nostore, _, _nostore_probes, _nostore_scope = DashiBoard.get_handlers(ws; data_dir, registry)
         npost, nprobe = caller(_nostore, _nostore_scope), caller(_nostore_probes, _nostore_scope)
         nostore = only(nprobe("evaluate-pipeline", merge(upto(10), Dict("from_id" => 1)))["error"]["data"]["issues"])
@@ -1274,8 +1267,8 @@ mktempdir() do ws
         @test only(sprobe("evaluate-pipeline", merge(upto(10), Dict("from_id" => unkept)))["error"]["data"]["issues"])["reason"] == "missing"
     end
 
-    # The key reaches the run: its shortfalls are warned about in the probe without stopping the
-    # run, the result returns it, and an evaluation on rows keyed otherwise is warned about.
+    # The key's shortfalls are warned in the probe, the result returns it, and an evaluation on
+    # rows keyed otherwise is warned about.
     @testset "the run reports the key" begin
         write(joinpath(data_dir, "ties.csv"), "x\n" * join([1, 1, 2, 3, 4, 5], "\n") * "\n")
         spost("load-files", Dict("files" => ["ties.csv"], "key_columns" => "x"))
@@ -1292,11 +1285,10 @@ mktempdir() do ws
         rm(joinpath(data_dir, "ties.csv"))
     end
 
-    # Weights are set by position, so an evaluation runs the trained run's cards: taken from the
-    # record when only `from_id` is sent, refused when the cards sent differ, accepted when they
-    # differ only in how they are written.
+    # Weights are set by position: the trained run's cards are used when only `from_id` is sent,
+    # and cards sent must parse the same.
     @testset "an evaluation runs the trained pipeline" begin
-        # The probe asks the registry once, for the record everything about `from_id` comes from.
+        # The probe asks the registry once.
         lookups = registry.lookups
         @test haskey(sprobe("evaluate-pipeline", merge(upto(10), Dict("from_id" => 1))), "result")
         @test registry.lookups == lookups + 1
@@ -1319,9 +1311,8 @@ mktempdir() do ws
         @test spost("get-run", Dict("run_id" => 99))["error"]["data"]["kind"] == "run"
     end
 
-    # Where a run's outputs go: a file in the data directory, checked in the probe and written by
-    # the store after the run, with the load's key, the columns read and written, and the row id
-    # standing in for a missing key.
+    # A run's outputs as a file in the data directory: checked in the probe, written by the store,
+    # with the row id standing in for a missing key.
     @testset "a run writes its outputs" begin
         to(path, extra...) = merge(upto(5), Dict("destination" => Dict("target" => path, extra...)))
         for path in ("../x.csv", "/tmp/x.csv")

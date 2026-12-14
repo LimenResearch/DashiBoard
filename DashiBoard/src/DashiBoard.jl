@@ -60,8 +60,7 @@ const cache_directory() = @get_scratch!("cache")
 
 const REPOSITORY = Ref{Repository}()
 
-# The column name DashiBoard reserves for its row id, unless the workspace file's `row_id` names
-# another: the one place the default is written.
+# The row id's column name, unless the workspace file's `row_id` names another.
 const DEFAULT_ROW_ID = "_id"
 
 const ID_VAR = ScopedValue(DEFAULT_ROW_ID)

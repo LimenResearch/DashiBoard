@@ -101,9 +101,7 @@ end
 
 Export to `path` (with options `options`) the result of a given `query` with
 optional parameters `params` in schema `schema` in `repository.db`.
-
-Each option is written as `name value`, with `value` as an SQL literal, so a string option such as
-`delimiter = "\t"` reaches `COPY` quoted.
+Each option's value is written as an SQL literal, so a string such as `delimiter = "\t"` is quoted.
 """
 function export_table(args...; schema::Union{AbstractString, Nothing} = nothing, options...)
     path::AbstractString = last(args)
@@ -257,7 +255,7 @@ end
     coltypes(repository::Repository, table::AbstractString; schema::Union{AbstractString, Nothing} = nothing)
 
 Return the columns of a given table with their types, as `(; name, type)` pairs in table order,
-read from `information_schema.columns`: a catalogue lookup, not a pass over the table.
+from the catalogue rather than a pass over the table.
 """
 function coltypes(
         repository::Repository, table::AbstractString;

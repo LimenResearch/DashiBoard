@@ -209,7 +209,7 @@ function get_thunk(rp::RunPipeline)
         train_callback = function (node)
             _train_callback(node)
             if Pipelines.get_train(node)
-                isnothing(node. node_id) || save_weights(store, node)
+                maybe_save_weights(store, node)
             end
             return
         end
@@ -217,7 +217,7 @@ function get_thunk(rp::RunPipeline)
 
         return try
             for node in pipeline.nodes
-                isnothing(node.from_id) || load_weights!(store, node)
+                maybe_load_weights!(store, node)
             end
             if train
                 Pipelines.train_evaljoin!(

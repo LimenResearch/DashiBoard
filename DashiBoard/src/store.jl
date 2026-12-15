@@ -11,20 +11,20 @@ abstract type AbstractStore end
 const STORE = ScopedValue{Maybe{AbstractStore}}(nothing)
 
 """
-    save_weights(store::AbstractStore, run_id::Integer, nodes::AbstractVector{Pipelines.Node})
+    save_weights(store::AbstractStore, node::Node)
 
-Keep the trained `nodes` of run `run_id`, after the run has evaluated them. Without a store, nothing.
+Keep the weights of a trained `node`, after it has evaluated them. Without a store, nothing.
 """
 function save_weights end
 
-save_weights(::Nothing, ::Integer, ::Any) = nothing
+save_weights(::Nothing, ::Node) = nothing
 
 """
-    load_weights!(store::AbstractStore, from_id::Integer, nodes::AbstractVector{Pipelines.Node})
+    load_weights!(store::AbstractStore, node::Node)
 
-Set on `nodes` the weights run `from_id` saved, before the run. Without a store it refuses,
-rather than evaluate untrained nodes.
+Set on `nodes` the weights from node `from_node_id`.
+Without a store it refuses, rather than evaluate untrained nodes.
 """
 function load_weights! end
 
-load_weights!(::Nothing, from_id::Integer, ::Any) = throw(ArgumentError("run $(from_id) was named, but no store is set"))
+load_weights!(::Nothing, n::Node) = throw(ArgumentError("node $(n.from_id) was named, but no store is set"))

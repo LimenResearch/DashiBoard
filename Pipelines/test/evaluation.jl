@@ -219,7 +219,7 @@ mktempdir() do dir
         card = Pipelines.Card(d["zscore"])
         _update, _train, _invert = true, true, true
         state = Pipelines.StateRef()
-        @test_throws ArgumentError Node(card, "faulty", _update, _train, _invert, "zscore", state)
+        @test_throws ArgumentError Node(card, "faulty", nothing, nothing, _update, _train, _invert, "zscore", state)
 
         node = Node(card)
         inv_node = invert(node)

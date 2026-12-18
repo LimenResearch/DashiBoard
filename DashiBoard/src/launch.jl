@@ -1,6 +1,8 @@
 function get_handlers(
         workspace::AbstractString,
         repository::Repository = default_repository(workspace);
+        store::Maybe{AbstractStore} = nothing,
+        registry::Maybe{AbstractRegistry} = nothing,
         data_dir::AbstractString = mkpath(abspath(workspace, "data")),
         pipeline_dir::AbstractString = mkpath(abspath(workspace, "pipeline")),
         filter_dir::AbstractString = mkpath(abspath(workspace, "filter")),
@@ -41,6 +43,8 @@ function get_handlers(
         Pipelines.MODEL_DIR => model_dir,
         Pipelines.TRAINING_DIR => training_dir,
         DataIngestion.DATA_DIR => data_dir,
+        STORE => store,
+        REGISTRY => registry,
         REPOSITORY => repository,
         WORKSPACE => workspace,
         PIPELINE_DIR => pipeline_dir,
@@ -104,6 +108,8 @@ function launch(
         host::AbstractString = "127.0.0.1",
         port::Integer = 8080,
         async::Bool = false,
+        store::Maybe{AbstractStore} = nothing,
+        registry::Maybe{AbstractRegistry} = nothing,
         data_dir::AbstractString = workspace,
         pipeline_dir::AbstractString = workspace,
         filter_dir::AbstractString = workspace,
@@ -116,6 +122,7 @@ function launch(
 
     handlers, stream_handlers, scope = get_handlers(
         workspace, repository;
+        store, registry,
         data_dir, pipeline_dir, filter_dir, model_dir, training_dir,
         parser, extensions, extension_of,
     )

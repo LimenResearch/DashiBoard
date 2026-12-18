@@ -10,6 +10,14 @@ abstract type AbstractStore end
 
 const STORE = ScopedValue{Maybe{AbstractStore}}(nothing)
 
+# Helpers
+
+maybe_save_weights(store::Maybe{AbstractStore}, n::Node) = isnothing(n.node_id) || save_weights(store, n)
+
+maybe_load_weights!(store::Maybe{AbstractStore}, n::Node) = isnothing(n.from_id) || load_weights!(store, n)
+
+# Interface
+
 """
     save_weights(store::AbstractStore, node::Node)
 
@@ -28,3 +36,15 @@ Without a store it refuses, rather than evaluate untrained nodes.
 function load_weights! end
 
 load_weights!(::Nothing, n::Node) = throw(ArgumentError("node $(n.from_id) was named, but no store is set"))
+
+# Directory store
+
+struct DirectoryStore <: AbstractStore
+    path::String
+end
+
+node_path(store::DirectoryStore, id::Integer) = joinpath(store.path, string("node", "_", id))
+
+save_weights(store::DirectoryStore, n::Node) = Pipelines.dashi_save_model(node_path(store, n.node_id), n)
+
+load_weights!(store::DirectoryStore, n::Node) = Pipelines.dashi_load_model!(node_path(store, n.from_id), n)

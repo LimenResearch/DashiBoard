@@ -72,8 +72,9 @@ end
 const EXTENSIONS = ScopedValue(Dict{String, ExtensionConfig}())
 const EXTENSION_OF = ScopedValue(Dict{String, String}())
 
-include("workspace.jl")
+include("registry.jl")
 include("store.jl")
+include("workspace.jl")
 include("start_worker.jl")
 include("interface.jl")
 include("handlers.jl")

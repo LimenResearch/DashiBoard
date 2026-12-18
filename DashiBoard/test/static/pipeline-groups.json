@@ -6,6 +6,7 @@
   "nodes": [
     {
       "id": "percentile",
+      "node_id": 0,
       "card": {
         "type": "split",
         "method": { "type": "percentile", "percentile": 0.9 },
@@ -16,6 +17,7 @@
     },
     {
       "id": "tiled",
+      "node_id": 1,
       "card": {
         "type": "split",
         "method": { "type": "tiles", "tiles": [1, 1, 2, 1, 1, 2] },

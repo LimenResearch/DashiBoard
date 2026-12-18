@@ -43,8 +43,8 @@ struct DirectoryStore <: AbstractStore
     path::String
 end
 
-node_path(store::DirectoryStore, n::Node) = joinpath(store.path, string("node", "_", n.node_id))
+node_path(store::DirectoryStore, id::Integer) = joinpath(store.path, string("node", "_", id))
 
-save_weights(store::DirectoryStore, n::Node) = Pipelines.dashi_save_model(node_path(store, n), n)
+save_weights(store::DirectoryStore, n::Node) = Pipelines.dashi_save_model(node_path(store, n.node_id), n)
 
-load_weights!(store::DirectoryStore, n::Node) = Pipelines.dashi_load_model!(node_path(store, n), n)
+load_weights!(store::DirectoryStore, n::Node) = Pipelines.dashi_load_model!(node_path(store, n.from_id), n)

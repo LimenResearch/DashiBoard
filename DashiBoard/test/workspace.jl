@@ -81,8 +81,22 @@ mktempdir() do ws
     method = "train-evaluate-pipeline"
     params = JSON.parsefile(joinpath(@__DIR__, "static", "pipeline-groups.json"))
     req = JSONRequest(; method, params, id = 0)
+
     _ = apply_handlers(queued_handlers, req; scope)
-    _ = take!(QueueManager.notification_channel(job_queue))
+    resp = take!(QueueManager.notification_channel(job_queue))
+    @test resp isa DashiBase.JSONSuccess
     @test issetequal(readdir(store_dir), ["node_0", "node_1"])
+
+    for i in 1:2
+        params["nodes"][i]["from_id"] = params["nodes"][i]["node_id"]
+        params["nodes"][i]["node_id"] += 2
+    end
+    method = "evaluate-pipeline"
+    req = JSONRequest(; method, params, id = 0)
+    _ = apply_handlers(queued_handlers, req; scope)
+    resp = take!(QueueManager.notification_channel(job_queue))
+    @test resp isa DashiBase.JSONSuccess
+    @test issetequal(readdir(store_dir), ["node_0", "node_1"])
+
     close(QueueManager.job_channel(job_queue))
 end

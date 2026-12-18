@@ -39,7 +39,7 @@ load_weights!(::Nothing, n::Node) = throw(ArgumentError("node $(n.from_id) was n
 
 # Directory store
 
-struct DirectoryStore
+struct DirectoryStore <: AbstractStore
     path::String
 end
 

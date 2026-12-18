@@ -2,10 +2,12 @@ function start_rpc_worker(
         job_queue::QueueManager.AbstractJobQueue,
         m::Module,
         workspace::AbstractString,
-        config::WorkspaceConfig = read_workspace_file(workspace)
+        config::WorkspaceConfig = read_workspace_file(workspace);
+        store::Maybe{AbstractStore} = nothing,
+        registry::Maybe{AbstractRegistry} = nothing
     )
 
-    handlers, _, scope = get_handlers(m, workspace, config)
+    handlers, _, scope = get_handlers(m, workspace, config; store, registry)
     start_worker(job_queue) do req, _
         # TODO: ensure this cannot throw
         return DashiBase.apply_handlers(handlers, req; scope)

@@ -83,5 +83,6 @@ mktempdir() do ws
     req = JSONRequest(; method, params, id = 0)
     _ = apply_handlers(queued_handlers, req; scope)
     _ = take!(QueueManager.notification_channel(job_queue))
+    @test issetequal(readdir(store_dir), ["node_0", "node_1"])
     close(QueueManager.job_channel(job_queue))
 end

@@ -120,7 +120,7 @@ function get_handlers(m::Module, workspace::AbstractString, config::WorkspaceCon
     extension_of = provenance(plugin_modules)
 
     return get_handlers(
-        abspath(workspace), default_repository(workspace, config.repository);
+        abspath(workspace), default_repository(workspace, repository);
         data_dir, pipeline_dir, filter_dir, model_dir, training_dir,
         parser, extensions, extension_of
     )

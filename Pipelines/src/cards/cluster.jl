@@ -128,32 +128,18 @@ SourceVariables(cc::ClusterCard) = SourceVariables(; cc.inputs, cc.weights, cc.p
 
 output_spec(cc::ClusterCard) = [OutputGroup(OutputSpec([cc.output]))]
 
+# What a fit found beyond the labels, kept in the card's model for its report. `centers` has one
+# column per cluster, `exemplars` the position among the training rows of each cluster's exemplar.
 diagnostics(_) = NamedTuple()
-
-# Labels below 1 mark the rows in no cluster.
-cluster_ids(label) = sort!(unique(Iterators.filter(>(0), label)))
-
-# One column per cluster, in the order of `cluster_ids`. The row weights of the fit are not used.
-function cluster_means(X::AbstractMatrix, label::AbstractVector)
-    ids = cluster_ids(label)
-    position = Dict(id => k for (k, id) in enumerate(ids))
-    totals, counts = zeros(size(X, 1), length(ids)), zeros(Int, length(ids))
-    for (x, l) in zip(eachcol(X), label)
-        l > 0 || continue
-        k = position[l]
-        counts[k] += 1
-        totals[:, k] .+= x
-    end
-    return totals ./ counts'
-end
+diagnostics(res::KmeansResult) = (; res.centers)
+diagnostics(res::AffinityPropResult) = (; res.exemplars)
 
 function _train(cc::ClusterCard, t, id_var::AbstractPrimaryKey)
     X = stack(Fix1(getindex, t), cc.inputs, dims = 1)
     weights = isnothing(cc.weights) ? nothing : t[cc.weights]
     res = cc.method(X; weights)
     label = assignments(res)
-    input_means = cluster_means(X, label) # for the report
-    return (; label, id = t[id_var], input_means, diagnostics(res)...) # return `label`s and relative `id`s for the evaluation
+    return (; label, id = t[id_var], diagnostics(res)...) # return `label`s and relative `id`s for the evaluation
 end
 
 function (cc::ClusterCard)(model, t, id_var::AbstractPrimaryKey)
@@ -166,17 +152,19 @@ end
 ## Report
 
 function report(::Repository, cc::ClusterCard, model)
-    (; label) = model
-    # a model saved without the means still has its sizes
-    input_means = get(model, :input_means, nothing)
+    (; label, id) = model
     counts = Dict{Int, Int}()
     for l in label
         counts[l] = get(counts, l, 0) + 1
     end
-    clusters = map(enumerate(cluster_ids(label))) do (k, id)
-        cluster = StringDict("cluster" => id, "rows" => counts[id])
-        if !isnothing(input_means)
-            cluster["means"] = StringDict(cc.inputs .=> finite_or_nothing.(input_means[:, k]))
+    # labels below 1 mark the rows in no cluster
+    clusters = map(sort!(filter(>(0), collect(keys(counts))))) do k
+        cluster = StringDict("cluster" => k, "rows" => counts[k])
+        if haskey(model, :centers)
+            cluster["center"] = StringDict(cc.inputs .=> finite_or_nothing.(model.centers[:, k]))
+        end
+        if haskey(model, :exemplars)
+            cluster["exemplar"] = id[model.exemplars[k]]
         end
         return cluster
     end

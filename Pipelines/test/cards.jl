@@ -307,14 +307,14 @@ end
     @test training["n_clusters"] == 3
     @test training["noise_rows"] == 0
     for entry in training["clusters"]
-        members = df[df.cluster .== entry["cluster"], :]
-        @test entry["rows"] == nrow(members)
-        @test all(k -> entry["means"][k] ≈ mean(members[!, k]), card.inputs)
+        k = entry["cluster"]
+        @test entry["rows"] == R.counts[k]
+        @test [entry["center"][input] for input in card.inputs] ≈ R.centers[:, k]
     end
-    # a model saved before the means were kept
+    # a model saved without the centers
     (; label, id) = get_model(node)
     old = Pipelines.report(repo, card, (; label, id))["training"]["clusters"]
-    @test all(c -> !haskey(c, "means"), old)
+    @test all(c -> !haskey(c, "center"), old)
     @test sum(c -> c["rows"], old) == nrow(df)
 
     # the configured dissimilarity reaches the fit
@@ -342,6 +342,9 @@ end
     train_df = DBInterface.execute(DataFrame, repo, "FROM selection")
     R = dbscan([train_df.TEMP train_df.PRES]', 0.02)
     @test assignments(R) == df.dbcluster
+    training = run_report(node, "clustering")["training"]
+    @test [c["rows"] for c in training["clusters"]] == R.counts
+    @test training["noise_rows"] == count(==(0), df.dbcluster)
 
     # the configured metric reaches the dbscan fit
     card = Pipelines.Card(d["dbscanCityblock"])
@@ -383,6 +386,8 @@ end
     R = affinityprop(S; maxiter = 200, tol = 1.0e-6, damp = 0.5)
     @test R.converged
     @test df.apcluster == assignments(R)
+    training = run_report(node, "clustering")["training"]
+    @test [c["exemplar"] for c in training["clusters"]] == train_df.No[R.exemplars]
 
     # a non-Minkowski metric has no KDTree path, so the fit materializes a dense N×N
     # distance matrix: test on a slice small enough to hold one

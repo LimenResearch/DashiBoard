@@ -159,7 +159,7 @@ using StreamlinerCore:
     get_rng,
     StreamlinerCore as SC
 
-using Clustering: assignments, kmeans, dbscan, affinityprop
+using Clustering: assignments, kmeans, dbscan, affinityprop, KmeansResult, AffinityPropResult
 
 using Distances: pairwise, SqEuclidean, Euclidean, Cityblock, Chebyshev, Minkowski, HellingerDist, RMSDeviation,
     WeightedSqEuclidean, WeightedEuclidean, WeightedCityblock, WeightedMinkowski, UnionMinkowskiMetric

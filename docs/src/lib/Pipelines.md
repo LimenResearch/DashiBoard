@@ -61,7 +61,7 @@ is evaluated without training, `training` still describes the original fit. `err
 |---|---|---|
 | `split` | `evaluation` | `training_rows`, `validation_rows` |
 | `rescale` | `training` | `method`; `statistics`: a list of `column`, `group` and the statistics of the method (none for `log` and `logistic`) |
-| `cluster` | `training` | `n_clusters`, `noise_rows`; `clusters`: a list of `cluster`, `rows` and `means` (unweighted, by input) |
+| `cluster` | `training` | `n_clusters`, `noise_rows`; `clusters`: a list of `cluster` and `rows`, with `center` by input (`kmeans` only) or `exemplar`, the primary key of a training row (`affinity_propagation` only) |
 | `dimensionality_reduction` | `training` | `n_components`; `loadings` by input, one per component (not for `mds`); `explained_variance` and `explained_variance_ratio` (`pca` only) |
 | `anomaly` | `evaluation` | `rows`, `min`, `max`, `mean`; `quantiles`: `0.5`, `0.9`, `0.95`, `0.99` |
 | `glm` | `training` | `coefficients`: a list of `name`, `estimate`, `std_error` and `p_value`; `nobs` (the total weight, if weighted), `deviance`, `loglikelihood`, `aic`, `bic`; `r2` (normal distribution with identity link only) |

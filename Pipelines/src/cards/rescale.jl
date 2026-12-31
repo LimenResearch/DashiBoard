@@ -217,3 +217,23 @@ function evaluate(
     end
     return map(first, rescaled)
 end
+
+## Report
+
+function report(::Repository, rc::RescaleCard, stats_tbl)
+    (; method, group_by) = rc
+    training = StringDict("method" => findfirst(==(method), RESCALERS))
+    if !isempty(method.stats)
+        names = first.(method.stats)
+        n = length(first(values(stats_tbl)))
+        training["statistics"] = [
+            StringDict(
+                    "column" => col,
+                    "group" => StringDict(k => stats_tbl[k][i] for k in group_by),
+                    (name => finite_or_nothing(stats_tbl[join_names(col, name)][i]) for name in names)...
+                )
+                for col in input_and_target_vars(rc) for i in 1:n
+        ]
+    end
+    return StringDict("training" => training)
+end

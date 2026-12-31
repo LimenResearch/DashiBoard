@@ -250,8 +250,70 @@ end
 
 Overload this method (replacing `Card` with a specific card type)
 to implement a default report for a given card type.
+
+A report is a dictionary of plain JSON values. What the card learned in training goes under
+`"training"`. Its size must not grow with the number of rows.
 """
 report(::Repository, ::Card, ::Any) = StringDict()
+
+"""
+    report(
+        repository::Repository, card::Card, model,
+        table::AbstractString, id_var::AbstractString;
+        schema::Union{AbstractString, Nothing} = nothing
+    )
+
+Overload this method, rather than the one without `table`, for a card whose report describes what it
+wrote in the run. `table` holds the outputs of the pipeline, and what is read from it goes under
+`"evaluation"`. By default, `table` is ignored.
+"""
+function report(
+        repository::Repository, card::Card, model,
+        ::AbstractString, ::AbstractPrimaryKey;
+        schema::Maybe{AbstractString} = nothing
+    )
+    return report(repository, card, model)
+end
+
+"""
+    report(
+        repository::Repository, nodes::AbstractVector,
+        table::AbstractString, id_var::AbstractString;
+        schema::Union{AbstractString, Nothing} = nothing
+    )
+
+Create the reports of all `nodes` after a run on `table`, in the order of `nodes`.
+
+Each report has the keys `"id"` and `"type"` of its card, `"training"`, `"evaluation"` and `"error"`,
+next to any other key the card adds. The last three are empty when there is nothing to say. A report
+that cannot be computed is logged and has the reason in `"error"`, as `{"message": ...}`: the
+outputs of the run are valid without it. `"id"`, `"type"` and `"error"` are reserved.
+"""
+function report(
+        repository::Repository, nodes::AbstractVector,
+        table::AbstractString, id_var::AbstractPrimaryKey;
+        schema::Maybe{AbstractString} = nothing
+    )
+    return map(node -> labelled_report(repository, node, table, id_var; schema), nodes)
+end
+
+function labelled_report(
+        repository::Repository, node, table::AbstractString, id_var::AbstractPrimaryKey;
+        schema::Maybe{AbstractString} = nothing
+    )
+    card = get_card(node)
+    id, type = node.id, card_type(card)
+    content, error = try
+        report(repository, card, get_model(node), table, id_var; schema), StringDict()
+    catch exception
+        exception isa InterruptException && rethrow()
+        @error "The report of card `$(id)` ($(type)) failed" exception = (exception, catch_backtrace())
+        StringDict(), StringDict("message" => sprint(showerror, exception))
+    end
+    empty_sections = StringDict("training" => StringDict(), "evaluation" => StringDict())
+    labels = StringDict("id" => id, "type" => type, "error" => error)
+    return merge(empty_sections, content, labels)
+end
 
 """
     visualize(repository::Repository, nodes::AbstractVector)

@@ -128,7 +128,11 @@ SourceVariables(cc::ClusterCard) = SourceVariables(; cc.inputs, cc.weights, cc.p
 
 output_spec(cc::ClusterCard) = [OutputGroup(OutputSpec([cc.output]))]
 
+# What a fit found beyond the labels, kept in the card's model for its report. `centers` has one
+# column per cluster, `exemplars` the position among the training rows of each cluster's exemplar.
 diagnostics(_) = NamedTuple()
+diagnostics(res::KmeansResult) = (; res.centers)
+diagnostics(res::AffinityPropResult) = (; res.exemplars)
 
 function _train(cc::ClusterCard, t, id_var::AbstractPrimaryKey)
     X = stack(Fix1(getindex, t), cc.inputs, dims = 1)
@@ -143,4 +147,31 @@ function (cc::ClusterCard)(model, t, id_var::AbstractPrimaryKey)
     # https://github.com/JuliaStats/Clustering.jl/issues/63
     # we simply return those used for the prediction with the correct indices
     return SimpleTable(id_var => model.id, cc.output => model.label)
+end
+
+## Report
+
+function report(::Repository, cc::ClusterCard, model)
+    (; label, id) = model
+    counts = Dict{Int, Int}()
+    for l in label
+        counts[l] = get(counts, l, 0) + 1
+    end
+    # labels below 1 mark the rows in no cluster
+    clusters = map(sort!(filter(>(0), collect(keys(counts))))) do k
+        cluster = StringDict("cluster" => k, "rows" => counts[k])
+        if haskey(model, :centers)
+            cluster["center"] = StringDict(cc.inputs .=> finite_or_nothing.(model.centers[:, k]))
+        end
+        if haskey(model, :exemplars)
+            cluster["exemplar"] = id[model.exemplars[k]]
+        end
+        return cluster
+    end
+    training = StringDict(
+        "n_clusters" => length(clusters),
+        "noise_rows" => count(<(1), label),
+        "clusters" => clusters
+    )
+    return StringDict("training" => training)
 end

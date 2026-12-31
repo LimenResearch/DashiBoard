@@ -544,6 +544,8 @@ mktempdir() do ws
         @test summaries[end]["name"] == "_tiled_partition"
         # The run sends its graph, rendered.
         @test startswith(result["graph"], "digraph G{")
+        @test [r["id"] for r in result["report"]] == [n["id"] for n in params["nodes"]]
+        @test all(r -> r["type"] == "split" && r["evaluation"]["training_rows"] > 0, result["report"])
 
         path = joinpath(data_dir, "download.csv")
         resp, bytes = post("get-processed-data", Dict(), path)

@@ -11,6 +11,11 @@ end
 filters = DataIngestion.Filter.([])
 DataIngestion.select(repo, filters)
 
+# The report as the server asks for it, through JSON because that is how a client reads it.
+function run_report(node, table)
+    return JSON.parse(JSON.json(only(Pipelines.report(repo, [node], table, "No"))))
+end
+
 @testset "split" begin
     d = JSON.parsefile(joinpath(@__DIR__, "static", "configs", "split.json"))
     card = Pipelines.Card(d["tiles"])
@@ -23,6 +28,16 @@ DataIngestion.select(repo, filters)
     df = DBInterface.execute(DataFrame, repo, "FROM split")
     @test count(==(1), df._tiled_partition) == 29218
     @test count(==(2), df._tiled_partition) == 14606
+    report = run_report(node, "split")
+    @test report["type"] == "split"
+    @test isempty(report["training"])
+    @test report["evaluation"] == Dict("training_rows" => 29218, "validation_rows" => 14606)
+    @test isempty(report["error"])
+
+    # a report that cannot be computed says so instead of throwing
+    report = @test_logs (:error,) run_report(node, "selection")
+    @test isempty(report["evaluation"])
+    @test occursin("_tiled_partition", report["error"]["message"])
 
     # test repeating strategy
     card = Pipelines.Card(d["tiles2"])
@@ -126,6 +141,15 @@ end
         "TEMP" => (x -> std(x, corrected = false)) => "TEMP_std"
     )
     @test aux.TEMP_rescaled ≈ @. (aux.TEMP - aux.TEMP_mean) / aux.TEMP_std
+    training = run_report(node, "rescaled")["training"]
+    @test training["method"] == "zscore"
+    @test length(training["statistics"]) == length(unique(df.cbwd))
+    for entry in training["statistics"]
+        row = first(eachrow(aux[aux.cbwd .== entry["group"]["cbwd"], :]))
+        @test entry["column"] == "TEMP"
+        @test entry["mean"] ≈ row.TEMP_mean
+        @test entry["std"] ≈ row.TEMP_std
+    end
 
     DBInterface.execute(
         Returns(nothing),
@@ -279,6 +303,19 @@ end
     weights = train_df.Iws
     R = kmeans([train_df.TEMP train_df.PRES train_df.Iws]', 3; maxiter = 100, tol = 1.0e-6, rng, weights)
     @test assignments(R) == df.cluster
+    training = run_report(node, "clustering")["training"]
+    @test training["n_clusters"] == 3
+    @test training["noise_rows"] == 0
+    for entry in training["clusters"]
+        k = entry["cluster"]
+        @test entry["rows"] == R.counts[k]
+        @test [entry["center"][input] for input in card.inputs] ≈ R.centers[:, k]
+    end
+    # a model saved without the centers
+    (; label, id) = get_model(node)
+    old = Pipelines.report(repo, card, (; label, id))["training"]["clusters"]
+    @test all(c -> !haskey(c, "center"), old)
+    @test sum(c -> c["rows"], old) == nrow(df)
 
     # the configured dissimilarity reaches the fit
     card = Pipelines.Card(d["kmeansCityblock"])
@@ -305,6 +342,9 @@ end
     train_df = DBInterface.execute(DataFrame, repo, "FROM selection")
     R = dbscan([train_df.TEMP train_df.PRES]', 0.02)
     @test assignments(R) == df.dbcluster
+    training = run_report(node, "clustering")["training"]
+    @test [c["rows"] for c in training["clusters"]] == R.counts
+    @test training["noise_rows"] == count(==(0), df.dbcluster)
 
     # the configured metric reaches the dbscan fit
     card = Pipelines.Card(d["dbscanCityblock"])
@@ -346,6 +386,8 @@ end
     R = affinityprop(S; maxiter = 200, tol = 1.0e-6, damp = 0.5)
     @test R.converged
     @test df.apcluster == assignments(R)
+    training = run_report(node, "clustering")["training"]
+    @test [c["exemplar"] for c in training["clusters"]] == train_df.No[R.exemplars]
 
     # a non-Minkowski metric has no KDTree path, so the fit materializes a dense N×N
     # distance matrix: test on a slice small enough to hold one
@@ -405,6 +447,10 @@ end
     Y = predict(model, X)
     @test Y[1, :] == df.component_1
     @test Y[2, :] == df.component_2
+    training = run_report(node, "dimres")["training"]
+    @test training["n_components"] == 2
+    @test training["explained_variance_ratio"] ≈ principalvars(model) ./ var(model)
+    @test training["loadings"]["TEMP"] ≈ loadings(model)[2, :]
 
     card = Pipelines.Card(d["ppca"])
 
@@ -427,6 +473,8 @@ end
     Y = predict(model, X)
     @test Y[1, :] == df.component_1
     @test Y[2, :] == df.component_2
+    training = run_report(node, "dimres")["training"]
+    @test issetequal(keys(training), ["n_components", "loadings"])
 
     card = Pipelines.Card(d["factoranalysis"])
 
@@ -470,6 +518,7 @@ end
     Y = stack(x -> vec(predict(model, x)), eachcol(X))
     @test Y[1, :] == df.component_1
     @test Y[2, :] == df.component_2
+    @test run_report(node, "dimres")["training"] == Dict("n_components" => 2)
 end
 
 @testset "anomaly" begin
@@ -508,6 +557,12 @@ end
         detector = card.method(X_train)
         X = Matrix{Float64}([df.DEWP df.TEMP df.PRES]')
         @test Pipelines.anomaly_score(detector, X) ≈ df[!, output]
+
+        evaluation = run_report(node, "anomaly")["evaluation"]
+        @test evaluation["rows"] == 300
+        @test evaluation["max"] ≈ maximum(df[!, output])
+        @test evaluation["mean"] ≈ mean(df[!, output])
+        @test evaluation["quantiles"]["0.95"] ≈ quantile(df[!, output], 0.95)
     end
 
     # a seeded forest is reproducible
@@ -567,6 +622,17 @@ end
     train_df = DBInterface.execute(DataFrame, repo, "FROM partition WHERE partition = 1")
     m = lm(@formula(TEMP ~ 1 + cbwd * year + No), train_df)
     @test predict(m, df) == df.TEMP_hat
+    training = run_report(node, "glm")["training"]
+    @test [c["name"] for c in training["coefficients"]] == coefnames(m)
+    @test [c["estimate"] for c in training["coefficients"]] ≈ coef(m)
+    @test training["nobs"] == nrow(train_df)
+    @test training["r2"] ≈ r2(m)
+
+    # collinear terms leave a coefficient with no standard error, which JSON cannot write as `NaN`
+    collinear = (; x = [1.0, 2.0, 3.0, 4.0], x2 = [2.0, 4.0, 6.0, 8.0], y = [1.0, 3.0, 2.0, 5.0])
+    fitted = Pipelines.fit_report(lm(@formula(y ~ 1 + x + x2), collinear))
+    @test any(c -> isnothing(c["std_error"]), fitted["coefficients"])
+    @test JSON.json(fitted) isa String
 
     d = JSON.parsefile(joinpath(@__DIR__, "static", "configs", "glm.json"))
 
@@ -583,6 +649,9 @@ end
     weights = fweights(train_df.Iws)
     m = glm(@formula(PRES ~ 1 + cbwd * year + No), train_df, Gamma(); weights)
     @test predict(m, df) == df.PRES_hat
+    training = run_report(node, "glm")["training"]
+    @test training["deviance"] ≈ deviance(m)
+    @test !haskey(training, "r2")
 
     card = Pipelines.Card(d["isMixed"])
 
@@ -596,6 +665,12 @@ end
     train_df = DBInterface.execute(DataFrame, repo, "FROM partition")
     m = lmm(@formula(TEMP ~ 1 + year + (1 | cbwd)), train_df)
     @test predict(m, df) == df.TEMP_hat
+    training = run_report(node, "mixed_model")["training"]
+    @test [c["estimate"] for c in training["coefficients"]] ≈ coef(m)
+    @test training["n_groups"] == length(unique(train_df.cbwd))
+    @test only(training["random_effects"])["name"] == "(Intercept)"
+    @test only(training["random_effects"])["variance"] ≈ only(only(m.σs))^2
+    @test training["residual_variance"] ≈ MixedModels.varest(m)
 
     card = Pipelines.Card(d["isMixedHasWeights"])
 
@@ -861,6 +936,11 @@ end
     @test stats["validation"]["accuracy"] ≈ 0.3 atol = 1.0e-1
     @test stats["training"]["logitcrossentropy"] ≈ 2.8 atol = 2.0e-1
     @test stats["validation"]["logitcrossentropy"] ≈ 1.8 atol = 2.0e-1
+    # the labels are added next to the sections a card already has
+    labelled = run_report(node, "prediction")
+    @test labelled["type"] == "streamliner"
+    @test labelled["training"] == stats["training"]
+    @test labelled["validation"] == stats["validation"]
 end
 
 # What a card's output specification tells a `through` chain: the columns it derives from, and

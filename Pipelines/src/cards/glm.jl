@@ -251,3 +251,34 @@ function (gc::MixedModelCard)(model, t, id_var::AbstractPrimaryKey)
     # TODO: understand what to do with new values of grouping variable (in particular, `predict` vs `simulate`)
     return SimpleTable(id_var => t[id_var], output_var(gc) => predict(model, t))
 end
+
+## Report
+
+function fit_report(model)
+    table = coeftable(model)
+    estimates, errors, pvalues = table.cols[1], table.cols[2], table.cols[table.pvalcol]
+    coefficients = map(table.rownms, estimates, errors, pvalues) do name, estimate, error, pvalue
+        StringDict(
+            "name" => name,
+            "estimate" => finite_or_nothing(estimate),
+            "std_error" => finite_or_nothing(error),
+            "p_value" => finite_or_nothing(pvalue)
+        )
+    end
+    return StringDict(
+        "coefficients" => coefficients,
+        "nobs" => finite_or_nothing(nobs(model)),
+        "deviance" => finite_or_nothing(deviance(model)),
+        "loglikelihood" => finite_or_nothing(loglikelihood(model)),
+        "aic" => finite_or_nothing(aic(model)),
+        "bic" => finite_or_nothing(bic(model))
+    )
+end
+
+function report(::Repository, gc::GLMCard, model)
+    training = fit_report(model)
+    if is_linear_model(gc.distribution, gc.link)
+        training["r2"] = finite_or_nothing(r2(model))
+    end
+    return StringDict("training" => training)
+end

@@ -104,7 +104,8 @@ using Graphs: SimpleDiGraphFromIterator, DiGraph, Edge,
 using StatsModels: term, terms, termnames,
     ConstantTerm, Term, InteractionTerm, FormulaTerm, AbstractTerm
 
-using StatsAPI: fit, predict, modelmatrix, RegressionModel
+using StatsAPI: fit, predict, modelmatrix, RegressionModel,
+    aic, bic, coeftable, deviance, loglikelihood, nobs, r2
 
 using StatsBase: fweights, median, sample, mean_and_cov, mean_and_std
 
@@ -158,14 +159,14 @@ using StreamlinerCore:
     get_rng,
     StreamlinerCore as SC
 
-using Clustering: assignments, kmeans, dbscan, affinityprop
+using Clustering: assignments, kmeans, dbscan, affinityprop, KmeansResult, AffinityPropResult
 
 using Distances: pairwise, SqEuclidean, Euclidean, Cityblock, Chebyshev, Minkowski, HellingerDist, RMSDeviation,
     WeightedSqEuclidean, WeightedEuclidean, WeightedCityblock, WeightedMinkowski, UnionMinkowskiMetric
 
 using LinearAlgebra: diagind, cholesky, Symmetric, LowerTriangular, I, tr
 
-using MultivariateStats: PCA, PPCA, FactorAnalysis, MDS, reconstruct
+using MultivariateStats: PCA, PPCA, FactorAnalysis, MDS, reconstruct, loadings, principalvars, tvar
 
 using Dates: hour, minute
 

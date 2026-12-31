@@ -211,3 +211,28 @@ function (ac::AnomalyCard)(model, t, id_var::AbstractPrimaryKey)
     scores = anomaly_score(model, _input_matrix(ac, t))
     return SimpleTable(id_var => t[id_var], ac.output => scores)
 end
+
+## Report
+
+const ANOMALY_QUANTILES = [0.5, 0.9, 0.95, 0.99]
+
+function report(
+        repository::Repository, ac::AnomalyCard, ::Any,
+        table::AbstractString, ::AbstractPrimaryKey;
+        schema::Maybe{AbstractString} = nothing
+    )
+    score = Get(ac.output)
+    quantiles = [string(q) => Agg.quantile_cont(score, q) for q in ANOMALY_QUANTILES]
+    query = From(table) |>
+        Group() |>
+        Select(
+            "rows" => Agg.count(score),
+            "min" => Agg.min(score), "max" => Agg.max(score), "mean" => Agg.avg(score),
+            quantiles...
+        )
+    stats = DBInterface.execute(fromtable, repository, query; schema)
+    value(k) = finite_or_nothing(only(stats[k]))
+    evaluation = StringDict(k => value(k) for k in ("rows", "min", "max", "mean"))
+    evaluation["quantiles"] = StringDict(k => value(k) for (k, _) in quantiles)
+    return StringDict("evaluation" => evaluation)
+end

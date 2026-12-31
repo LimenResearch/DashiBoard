@@ -130,12 +130,30 @@ output_spec(cc::ClusterCard) = [OutputGroup(OutputSpec([cc.output]))]
 
 diagnostics(_) = NamedTuple()
 
+# Labels below 1 mark the rows in no cluster.
+cluster_ids(label) = sort!(unique(Iterators.filter(>(0), label)))
+
+# One column per cluster, in the order of `cluster_ids`. The row weights of the fit are not used.
+function cluster_means(X::AbstractMatrix, label::AbstractVector)
+    ids = cluster_ids(label)
+    position = Dict(id => k for (k, id) in enumerate(ids))
+    totals, counts = zeros(size(X, 1), length(ids)), zeros(Int, length(ids))
+    for (x, l) in zip(eachcol(X), label)
+        l > 0 || continue
+        k = position[l]
+        counts[k] += 1
+        totals[:, k] .+= x
+    end
+    return totals ./ counts'
+end
+
 function _train(cc::ClusterCard, t, id_var::AbstractPrimaryKey)
     X = stack(Fix1(getindex, t), cc.inputs, dims = 1)
     weights = isnothing(cc.weights) ? nothing : t[cc.weights]
     res = cc.method(X; weights)
     label = assignments(res)
-    return (; label, id = t[id_var], diagnostics(res)...) # return `label`s and relative `id`s for the evaluation
+    input_means = cluster_means(X, label) # for the report
+    return (; label, id = t[id_var], input_means, diagnostics(res)...) # return `label`s and relative `id`s for the evaluation
 end
 
 function (cc::ClusterCard)(model, t, id_var::AbstractPrimaryKey)
@@ -143,4 +161,29 @@ function (cc::ClusterCard)(model, t, id_var::AbstractPrimaryKey)
     # https://github.com/JuliaStats/Clustering.jl/issues/63
     # we simply return those used for the prediction with the correct indices
     return SimpleTable(id_var => model.id, cc.output => model.label)
+end
+
+## Report
+
+function report(::Repository, cc::ClusterCard, model)
+    (; label) = model
+    # a model saved without the means still has its sizes
+    input_means = get(model, :input_means, nothing)
+    counts = Dict{Int, Int}()
+    for l in label
+        counts[l] = get(counts, l, 0) + 1
+    end
+    clusters = map(enumerate(cluster_ids(label))) do (k, id)
+        cluster = StringDict("cluster" => id, "rows" => counts[id])
+        if !isnothing(input_means)
+            cluster["means"] = StringDict(cc.inputs .=> finite_or_nothing.(input_means[:, k]))
+        end
+        return cluster
+    end
+    training = StringDict(
+        "n_clusters" => length(clusters),
+        "noise_rows" => count(<(1), label),
+        "clusters" => clusters
+    )
+    return StringDict("training" => training)
 end

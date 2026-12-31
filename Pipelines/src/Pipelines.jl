@@ -104,7 +104,8 @@ using Graphs: SimpleDiGraphFromIterator, DiGraph, Edge,
 using StatsModels: term, terms, termnames,
     ConstantTerm, Term, InteractionTerm, FormulaTerm, AbstractTerm
 
-using StatsAPI: fit, predict, modelmatrix, RegressionModel
+using StatsAPI: fit, predict, modelmatrix, RegressionModel,
+    aic, bic, coeftable, deviance, loglikelihood, nobs, r2
 
 using StatsBase: fweights, median, sample, mean_and_cov, mean_and_std
 
@@ -165,7 +166,7 @@ using Distances: pairwise, SqEuclidean, Euclidean, Cityblock, Chebyshev, Minkows
 
 using LinearAlgebra: diagind, cholesky, Symmetric, LowerTriangular, I, tr
 
-using MultivariateStats: PCA, PPCA, FactorAnalysis, MDS, reconstruct
+using MultivariateStats: PCA, PPCA, FactorAnalysis, MDS, reconstruct, loadings, principalvars, tvar
 
 using Dates: hour, minute
 

@@ -106,3 +106,21 @@ function evaluate(
     replace_table(repository, query, destination; schema)
     return [sc.output]
 end
+
+## Report
+
+function report(
+        repository::Repository, sc::SplitCard, ::Any,
+        table::AbstractString, ::AbstractPrimaryKey;
+        schema::Maybe{AbstractString} = nothing
+    )
+    part = Get(sc.output)
+    query = From(table) |>
+        Group() |>
+        Select(
+            "training_rows" => Agg.count(filter = part .== 1),
+            "validation_rows" => Agg.count(filter = part .== 2)
+        )
+    counts = DBInterface.execute(fromtable, repository, query; schema)
+    return StringDict("evaluation" => StringDict(k => only(v) for (k, v) in counts))
+end

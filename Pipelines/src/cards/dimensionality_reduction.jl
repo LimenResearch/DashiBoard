@@ -76,3 +76,29 @@ function (drc::DimensionalityReductionCard)(model, t, id_var::AbstractPrimaryKey
     end
     return pred_table
 end
+
+## Report
+
+function report(::Repository, drc::DimensionalityReductionCard, model)
+    training = StringDict("n_components" => size(model, 2))
+    merge!(training, projection_report(model, drc.inputs))
+    return StringDict("training" => training)
+end
+
+# What a projection can say beyond its size: `loadings` has one entry per component for each input.
+projection_report(::Any, inputs) = StringDict()
+
+projection_report(model::Union{PPCA, FactorAnalysis}, inputs) =
+    StringDict("loadings" => loadings_by_input(model, inputs))
+
+function projection_report(model::PCA, inputs)
+    variances = principalvars(model)
+    return StringDict(
+        "loadings" => loadings_by_input(model, inputs),
+        "explained_variance" => finite_or_nothing.(variances),
+        "explained_variance_ratio" => finite_or_nothing.(variances ./ tvar(model))
+    )
+end
+
+loadings_by_input(model, inputs) =
+    StringDict(k => finite_or_nothing.(row) for (k, row) in zip(inputs, eachrow(loadings(model))))

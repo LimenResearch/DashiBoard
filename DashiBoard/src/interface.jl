@@ -230,8 +230,9 @@ function get_thunk(rp::RunPipeline)
                     eval_callback, table.schema
                 )
             end
-            # FIXME: this signature should include table, schema and id_var
-            report = Pipelines.report(repository, pipeline.nodes)
+            report = Pipelines.report(
+                repository, pipeline.nodes, table.table, table.id_var; table.schema
+            )
             vs = Pipelines.visualize(repository, pipeline.nodes)
             visualization = stringify_visualization.(vs)
             graph = sprint(Pipelines.graphviz, pipeline)

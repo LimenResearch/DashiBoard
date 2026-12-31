@@ -47,3 +47,7 @@ function digraph(src::AbstractVector{I}, tgt::AbstractVector{I}, N::Integer) whe
     add_vertices!(G, N - nv(G))
     return G
 end
+
+# Reports are written as JSON, which has no token for `NaN` or `Inf`.
+finite_or_nothing(x::Real) = isfinite(x) ? x : nothing
+finite_or_nothing(::Missing) = nothing

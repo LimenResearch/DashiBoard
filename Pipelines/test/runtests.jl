@@ -5,7 +5,7 @@ using DBInterface, DataFrames, Graphs, JSON, Downloads
 using JSONSchema: JSONSchema
 using StatsBase: fweights, denserank
 using Clustering, GLM, MixedModels, DataInterpolations, Distributions, Dates, Statistics
-using MultivariateStats: PCA, PPCA, FactorAnalysis, MDS
+using MultivariateStats: PCA, PPCA, FactorAnalysis, MDS, loadings, principalvars
 using FunSQL: Get, Select, Partition, From, Order
 using TOML: TOML
 using Accessors: @set
